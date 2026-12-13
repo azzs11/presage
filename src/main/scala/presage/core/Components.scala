@@ -3,8 +3,12 @@ package presage.core
 import chisel3._
 import chisel3.util._
 
-/** 32 x 32-bit register file, two combinational read ports, x0 reads zero. */
-class RegFile extends Module {
+/** 32 x 32-bit register file, two combinational read ports, x0 reads zero.
+  *
+  * With `bypass`, a read of the register being written this cycle returns the new value. The
+  * single-cycle core must not use it: its write data depends on its read data.
+  */
+class RegFile(bypass: Boolean) extends Module {
   val io = IO(new Bundle {
     val rs1 = Input(UInt(5.W))
     val rs2 = Input(UInt(5.W))
@@ -15,8 +19,13 @@ class RegFile extends Module {
     val wdata = Input(UInt(32.W))
   })
   val regs = Reg(Vec(32, UInt(32.W)))
-  io.rd1 := Mux(io.rs1 === 0.U, 0.U, regs(io.rs1))
-  io.rd2 := Mux(io.rs2 === 0.U, 0.U, regs(io.rs2))
+  private def read(a: UInt): UInt = {
+    val stored = regs(a)
+    val value = if (bypass) Mux(io.wen && io.rd === a, io.wdata, stored) else stored
+    Mux(a === 0.U, 0.U, value)
+  }
+  io.rd1 := read(io.rs1)
+  io.rd2 := read(io.rs2)
   when(io.wen && io.rd =/= 0.U) { regs(io.rd) := io.wdata }
 }
 
