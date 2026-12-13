@@ -13,12 +13,86 @@ class InstPort extends Bundle {
   val data = Input(UInt(32.W))
 }
 
+/** Data memory port. Reads use `raddr`; writes use `waddr`, which differ in the pipeline. */
 class DataPort extends Bundle {
-  val addr = Output(UInt(32.W))
+  val raddr = Output(UInt(32.W))
+  val rdata = Input(UInt(32.W))
+  val waddr = Output(UInt(32.W))
   val wdata = Output(UInt(32.W))
   val wmask = Output(UInt(4.W))
   val wen = Output(Bool())
-  val rdata = Input(UInt(32.W))
+}
+
+/** RISC-V Formal Interface: one retired instruction (or trap) per valid cycle. Memory fields use
+  * word-aligned addresses with byte-lane masks.
+  */
+class Rvfi extends Bundle {
+  val valid = Bool()
+  val order = UInt(64.W)
+  val insn = UInt(32.W)
+  val trap = Bool()
+  val halt = Bool()
+  val intr = Bool()
+  val mode = UInt(2.W)
+  val ixl = UInt(2.W)
+  val rs1Addr = UInt(5.W)
+  val rs2Addr = UInt(5.W)
+  val rs1Rdata = UInt(32.W)
+  val rs2Rdata = UInt(32.W)
+  val rdAddr = UInt(5.W)
+  val rdWdata = UInt(32.W)
+  val pcRdata = UInt(32.W)
+  val pcWdata = UInt(32.W)
+  val memAddr = UInt(32.W)
+  val memRmask = UInt(4.W)
+  val memWmask = UInt(4.W)
+  val memRdata = UInt(32.W)
+  val memWdata = UInt(32.W)
+}
+
+class CoreIO extends Bundle {
+  val imem = new InstPort
+  val dmem = new DataPort
+  val rvfi = Output(new Rvfi)
+}
+
+abstract class CoreModule extends Module {
+  val io: CoreIO
+}
+
+/** Load/store byte-lane helpers shared by both cores. */
+object Lsu {
+  def misaligned(size: UInt, off: UInt): Bool =
+    (size === 1.U && off(0)) || (size === 2.U && off =/= 0.U)
+
+  def storeData(size: UInt, d: UInt): UInt =
+    MuxLookup(size, d)(Seq(0.U -> Fill(4, d(7, 0)), 1.U -> Fill(2, d(15, 0))))
+
+  def mask(size: UInt, off: UInt): UInt =
+    MuxLookup(size, "b1111".U(4.W))(
+      Seq(0.U -> ("b0001".U(4.W) << off)(3, 0), 1.U -> ("b0011".U(4.W) << off)(3, 0))
+    )
+
+  def loadValue(funct3: UInt, off: UInt, word: UInt): UInt = {
+    val s = word >> Cat(off, 0.U(3.W))
+    MuxLookup(funct3, s)(
+      Seq(
+        0.U -> Cat(Fill(24, s(7)), s(7, 0)),
+        1.U -> Cat(Fill(16, s(15)), s(15, 0)),
+        4.U -> s(7, 0),
+        5.U -> s(15, 0)
+      )
+    )
+  }
+}
+
+/** Exception sources of one instruction, highest priority first, and the trap they raise. */
+object Traps {
+  def apply(causes: Seq[(Bool, (Int, UInt))]): (Bool, UInt, UInt) = (
+    causes.map(_._1).reduce(_ || _),
+    PriorityMux(causes.map { case (v, (k, _)) => v -> k.U(32.W) }),
+    PriorityMux(causes.map { case (v, (_, t)) => v -> t })
+  )
 }
 
 class FetchOut extends Bundle {
@@ -73,79 +147,34 @@ class Decode extends Module {
   io.out.ctrl := ctrl
 }
 
+/** ALU, branch condition and jump target for one instruction, given its operand values. */
 class Execute extends Module {
   val io = IO(new Bundle {
-    val in = Input(new DecodeOut)
+    val pc = Input(UInt(32.W))
+    val inst = Input(UInt(32.W))
+    val imm = Input(UInt(32.W))
+    val rs1 = Input(UInt(32.W))
+    val rs2 = Input(UInt(32.W))
+    val ctrl = Input(Fields.table.bundle)
     val alu = Output(UInt(32.W))
     val redirect = Output(Bool())
     val target = Output(UInt(32.W))
     val misaligned = Output(Bool())
   })
-  val c = io.in.ctrl
+  val c = io.ctrl
   val alu = Module(new AluUnit)
   alu.io.op := c(AluOp)
-  alu.io.a := Mux(c(ASrc) === ASel.Pc.U, io.in.pc, io.in.rs1)
-  alu.io.b := Mux(c(BSrc) === BSel.Imm.U, io.in.imm, io.in.rs2)
+  alu.io.a := Mux(c(ASrc) === ASel.Pc.U, io.pc, io.rs1)
+  alu.io.b := Mux(c(BSrc) === BSel.Imm.U, io.imm, io.rs2)
 
   val br = Module(new BranchUnit)
-  br.io.funct3 := io.in.inst(14, 12)
-  br.io.a := io.in.rs1
-  br.io.b := io.in.rs2
+  br.io.funct3 := io.inst(14, 12)
+  br.io.a := io.rs1
+  br.io.b := io.rs2
 
+  val taken = c(Jal) || c(Jalr) || (c(Branch) && br.io.taken)
   io.alu := alu.io.out
-  io.target := Mux(c(Jalr), Cat(alu.io.out(31, 1), 0.U(1.W)), io.in.pc + io.in.imm)
-  io.redirect := c(Jal) || c(Jalr) || (c(Branch) && br.io.taken)
-  io.misaligned := io.redirect && io.target(1, 0) =/= 0.U
-}
-
-class MemoryAccess extends Module {
-  val io = IO(new Bundle {
-    val addr = Input(UInt(32.W))
-    val storeData = Input(UInt(32.W))
-    val funct3 = Input(UInt(3.W))
-    val read = Input(Bool())
-    val write = Input(Bool())
-    val kill = Input(Bool())
-    val dmem = new DataPort
-    val loadData = Output(UInt(32.W))
-    val loadMisaligned = Output(Bool())
-    val storeMisaligned = Output(Bool())
-  })
-  val size = io.funct3(1, 0)
-  val off = io.addr(1, 0)
-  val misaligned = (size === 1.U && off(0)) || (size === 2.U && off =/= 0.U)
-  io.loadMisaligned := io.read && misaligned
-  io.storeMisaligned := io.write && misaligned
-
-  val d = io.storeData
-  io.dmem.addr := io.addr
-  io.dmem.wdata := MuxLookup(size, d)(Seq(0.U -> Fill(4, d(7, 0)), 1.U -> Fill(2, d(15, 0))))
-  io.dmem.wmask := MuxLookup(size, "b1111".U)(
-    Seq(0.U -> ("b0001".U << off)(3, 0), 1.U -> ("b0011".U << off)(3, 0))
-  )
-  io.dmem.wen := io.write && !io.kill
-
-  val shifted = io.dmem.rdata >> Cat(off, 0.U(3.W))
-  io.loadData := MuxLookup(io.funct3, shifted)(
-    Seq(
-      0.U -> Cat(Fill(24, shifted(7)), shifted(7, 0)),
-      1.U -> Cat(Fill(16, shifted(15)), shifted(15, 0)),
-      4.U -> shifted(7, 0),
-      5.U -> shifted(15, 0)
-    )
-  )
-}
-
-class WriteBack extends Module {
-  val io = IO(new Bundle {
-    val sel = Input(UInt(Wb.W.W))
-    val alu = Input(UInt(32.W))
-    val mem = Input(UInt(32.W))
-    val pc = Input(UInt(32.W))
-    val csr = Input(UInt(32.W))
-    val wdata = Output(UInt(32.W))
-  })
-  io.wdata := MuxLookup(io.sel, io.alu)(
-    Seq(Wb.Mem.U -> io.mem, Wb.Pc4.U -> (io.pc + 4.U), Wb.Csr.U -> io.csr)
-  )
+  io.target := Mux(c(Jalr), Cat(alu.io.out(31, 1), 0.U(1.W)), io.pc + io.imm)
+  io.misaligned := taken && io.target(1, 0) =/= 0.U
+  io.redirect := taken && !io.misaligned
 }
