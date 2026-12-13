@@ -23,12 +23,13 @@ class UnifiedMemorySpec extends AnyFreeSpec with ChiselSim {
         dut.io.load.bits.data.poke(0x12345678L.U)
         dut.clock.step()
         dut.io.load.valid.poke(false.B)
-        dut.io.data.addr.poke(4.U)
+        dut.io.data.waddr.poke(4.U)
         dut.io.data.wdata.poke(0xaaaaaaaaL.U)
         dut.io.data.wmask.poke(mask.U)
         dut.io.data.wen.poke(true.B)
         dut.clock.step()
         dut.io.data.wen.poke(false.B)
+        dut.io.data.raddr.poke(4.U)
         dut.io.data.rdata.expect(BigInt(want), s"mask $mask")
       }
     }
@@ -39,7 +40,8 @@ class UnifiedMemorySpec extends AnyFreeSpec with ChiselSim {
       dut.io.load.valid.poke(true.B)
       dut.io.load.bits.addr.poke(8.U)
       dut.io.load.bits.data.poke(0x11111111L.U)
-      dut.io.data.addr.poke(8.U)
+      dut.io.data.waddr.poke(8.U)
+      dut.io.data.raddr.poke(8.U)
       dut.io.data.wdata.poke(0x22222222L.U)
       dut.io.data.wmask.poke(15.U)
       dut.io.data.wen.poke(true.B)
@@ -47,6 +49,27 @@ class UnifiedMemorySpec extends AnyFreeSpec with ChiselSim {
       dut.io.load.valid.poke(false.B)
       dut.io.data.wen.poke(false.B)
       dut.io.data.rdata.expect(BigInt(0x11111111L))
+    }
+  }
+
+  "synchronous read returns data a cycle later, and new data for a word written that cycle" in {
+    simulate(new UnifiedMemory(64, syncRead = true)) { dut =>
+      dut.io.load.valid.poke(true.B)
+      dut.io.load.bits.addr.poke(4.U)
+      dut.io.load.bits.data.poke(0x12345678L.U)
+      dut.io.data.wen.poke(false.B)
+      dut.clock.step()
+      dut.io.load.valid.poke(false.B)
+      dut.io.data.raddr.poke(4.U)
+      dut.clock.step()
+      dut.io.data.rdata.expect(BigInt(0x12345678L))
+      dut.io.data.waddr.poke(4.U)
+      dut.io.data.wdata.poke(0xaaaaaaaaL.U)
+      dut.io.data.wmask.poke(2.U)
+      dut.io.data.wen.poke(true.B)
+      dut.clock.step()
+      dut.io.data.wen.poke(false.B)
+      dut.io.data.rdata.expect(BigInt(0x1234aa78L), "read during write")
     }
   }
 }
