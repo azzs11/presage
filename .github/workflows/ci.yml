@@ -16,11 +16,21 @@ jobs:
           java-version: 17
           cache: sbt
       - uses: sbt/setup-sbt@v1
-      - name: Install Verilator
+      - name: Install Verilator, RISC-V compiler, dtc
         run: |
           sudo apt-get update
-          sudo apt-get install -y verilator
+          sudo apt-get install -y verilator gcc-riscv64-unknown-elf device-tree-compiler
           verilator --version
+      - name: Cache Spike
+        id: spike-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/spike
+          key: spike-${{ runner.os }}-${{ hashFiles('scripts/install-spike.sh') }}
+      - name: Build Spike
+        if: steps.spike-cache.outputs.cache-hit != 'true'
+        run: SPIKE_SRC=$RUNNER_TEMP/riscv-isa-sim scripts/install-spike.sh ~/spike
+      - run: echo "$HOME/spike/bin" >> "$GITHUB_PATH"
       - name: Check formatting
         run: sbt scalafmtCheckAll scalafmtSbtCheck
       - name: Test
