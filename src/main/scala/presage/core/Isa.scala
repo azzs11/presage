@@ -64,7 +64,9 @@ final case class Ctrl(
     csr: Boolean = false,
     ecall: Boolean = false,
     ebreak: Boolean = false,
-    mret: Boolean = false
+    mret: Boolean = false,
+    rs1: Boolean = false,
+    rs2: Boolean = false
 )
 
 final case class Insn(name: String, pattern: String, ctrl: Ctrl) extends DecodePattern {
@@ -76,27 +78,43 @@ object Rv32i {
     Insn(
       name,
       f7 + "??????????" + f3 + "?????0110011",
-      Ctrl(alu = alu, bSel = BSel.Rs2, regWrite = true)
+      Ctrl(alu = alu, bSel = BSel.Rs2, regWrite = true, rs1 = true, rs2 = true)
     )
   private def i(name: String, f3: String, alu: Int) =
-    Insn(name, "?????????????????" + f3 + "?????0010011", Ctrl(alu = alu, regWrite = true))
+    Insn(
+      name,
+      "?????????????????" + f3 + "?????0010011",
+      Ctrl(alu = alu, regWrite = true, rs1 = true)
+    )
   private def sh(name: String, f7: String, f3: String, alu: Int) =
-    Insn(name, f7 + "??????????" + f3 + "?????0010011", Ctrl(alu = alu, regWrite = true))
+    Insn(
+      name,
+      f7 + "??????????" + f3 + "?????0010011",
+      Ctrl(alu = alu, regWrite = true, rs1 = true)
+    )
   private def br(name: String, f3: String) =
-    Insn(name, "?????????????????" + f3 + "?????1100011", Ctrl(imm = Imm.B, branch = true))
+    Insn(
+      name,
+      "?????????????????" + f3 + "?????1100011",
+      Ctrl(imm = Imm.B, branch = true, rs1 = true, rs2 = true)
+    )
   private def ld(name: String, f3: String) =
     Insn(
       name,
       "?????????????????" + f3 + "?????0000011",
-      Ctrl(regWrite = true, wb = Wb.Mem, memRead = true)
+      Ctrl(regWrite = true, wb = Wb.Mem, memRead = true, rs1 = true)
     )
   private def st(name: String, f3: String) =
-    Insn(name, "?????????????????" + f3 + "?????0100011", Ctrl(imm = Imm.S, memWrite = true))
-  private def csr(name: String, f3: String) =
+    Insn(
+      name,
+      "?????????????????" + f3 + "?????0100011",
+      Ctrl(imm = Imm.S, memWrite = true, rs1 = true, rs2 = true)
+    )
+  private def csr(name: String, f3: String): Insn =
     Insn(
       name,
       "?????????????????" + f3 + "?????1110011",
-      Ctrl(regWrite = true, wb = Wb.Csr, csr = true)
+      Ctrl(regWrite = true, wb = Wb.Csr, csr = true, rs1 = !f3.startsWith("1"))
     )
   private def sys(name: String, bits: String, ctrl: Ctrl) = Insn(name, bits, ctrl)
 
@@ -119,7 +137,7 @@ object Rv32i {
     Insn(
       "jalr",
       "?????????????????000?????1100111",
-      Ctrl(regWrite = true, wb = Wb.Pc4, jalr = true)
+      Ctrl(regWrite = true, wb = Wb.Pc4, jalr = true, rs1 = true)
     ),
     br("beq", "000"),
     br("bne", "001"),
@@ -195,6 +213,8 @@ object Fields {
   object Ecall extends BoolField("ecall", _.ecall)
   object Ebreak extends BoolField("ebreak", _.ebreak)
   object Mret extends BoolField("mret", _.mret)
+  object UsesRs1 extends BoolField("usesRs1", _.rs1)
+  object UsesRs2 extends BoolField("usesRs2", _.rs2)
 
   val all: Seq[DecodeField[Insn, _ <: Data]] = Seq(
     Legal,
@@ -212,7 +232,9 @@ object Fields {
     Csr,
     Ecall,
     Ebreak,
-    Mret
+    Mret,
+    UsesRs1,
+    UsesRs2
   )
 
   def table: DecodeTable[Insn] = new DecodeTable(Rv32i.all, all)
