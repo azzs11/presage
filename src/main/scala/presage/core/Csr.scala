@@ -18,6 +18,9 @@ object CsrAddr {
   val Marchid = 0xf12
   val Mimpid = 0xf13
   val Mhartid = 0xf14
+  val Tselect = 0x7a0
+  val Tdata1 = 0x7a1
+  val Tdata2 = 0x7a2
 }
 
 object Cause {
@@ -38,6 +41,7 @@ class TrapInfo extends Bundle {
 /** Machine-mode CSRs for an M-only hart without interrupts.
   *
   * mstatus keeps MIE and MPIE; MPP reads as M. mie and mip read zero. mtvec is direct mode only.
+  * The trigger CSRs exist but read zero, the encoding for a hart without debug triggers.
   */
 class CsrFile extends Module {
   val io = IO(new Bundle {
@@ -79,7 +83,11 @@ class CsrFile extends Module {
     CsrAddr.Mvendorid -> 0.U,
     CsrAddr.Marchid -> 0.U,
     CsrAddr.Mimpid -> 0.U,
-    CsrAddr.Mhartid -> 0.U
+    CsrAddr.Mhartid -> 0.U,
+    // No debug triggers: tselect reads 0 and tdata1 reports type 0 (no trigger).
+    CsrAddr.Tselect -> 0.U,
+    CsrAddr.Tdata1 -> 0.U,
+    CsrAddr.Tdata2 -> 0.U
   )
 
   val known = readable.map { case (a, _) => io.addr === a.U }.reduce(_ || _)
