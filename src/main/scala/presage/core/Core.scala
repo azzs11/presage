@@ -4,19 +4,14 @@ import chisel3._
 import chisel3.util._
 import presage.core.Fields._
 
-/** Single-cycle RV32I core with machine-mode traps. */
-class Core extends Module {
-  val io = IO(new Bundle {
-    val imem = new InstPort
-    val dmem = new DataPort
-  })
+/** Single-cycle RV32I core with machine-mode traps. Needs combinational-read memory. */
+class SingleCycleCore extends CoreModule {
+  val io = IO(new CoreIO)
 
   val fetch = Module(new Fetch)
   val dec = Module(new Decode)
   val ex = Module(new Execute)
-  val mem = Module(new MemoryAccess)
-  val wb = Module(new WriteBack)
-  val rf = Module(new RegFile)
+  val rf = Module(new RegFile(bypass = false))
   val csr = Module(new CsrFile)
 
   io.imem <> fetch.io.imem
@@ -25,12 +20,19 @@ class Core extends Module {
   rf.io.rs2 := dec.io.rs2Addr
   dec.io.rs1Data := rf.io.rd1
   dec.io.rs2Data := rf.io.rd2
-  ex.io.in := dec.io.out
 
   val d = dec.io.out
   val c = d.ctrl
   val inst = d.inst
   val funct3 = inst(14, 12)
+  val size = funct3(1, 0)
+
+  ex.io.pc := d.pc
+  ex.io.inst := inst
+  ex.io.imm := d.imm
+  ex.io.rs1 := d.rs1
+  ex.io.rs2 := d.rs2
+  ex.io.ctrl := c
 
   // CSR access
   val zimm = inst(19, 15)
@@ -40,50 +42,79 @@ class Core extends Module {
   csr.io.writes := funct3(1, 0) === 1.U || zimm =/= 0.U
 
   // Memory access
-  mem.io.addr := ex.io.alu
-  mem.io.storeData := d.rs2
-  mem.io.funct3 := funct3
-  mem.io.read := c(MemRead)
-  mem.io.write := c(MemWrite)
-  io.dmem <> mem.io.dmem
+  val addr = ex.io.alu
+  val off = addr(1, 0)
+  val mis = Lsu.misaligned(size, off)
+  val loadMis = c(MemRead) && mis
+  val storeMis = c(MemWrite) && mis
 
-  // Exceptions, highest priority first
   val illegal = !c(Legal) || (c(Csr) && csr.io.illegal)
-  val causes = Seq(
-    illegal -> (Cause.IllegalInst, inst),
-    c(Ebreak) -> (Cause.Breakpoint, d.pc),
-    c(Ecall) -> (Cause.EcallM, 0.U(32.W)),
-    ex.io.misaligned -> (Cause.InstMisaligned, ex.io.target),
-    mem.io.loadMisaligned -> (Cause.LoadMisaligned, ex.io.alu),
-    mem.io.storeMisaligned -> (Cause.StoreMisaligned, ex.io.alu)
+  val (trap, cause, tval) = Traps(
+    Seq(
+      illegal -> (Cause.IllegalInst, inst),
+      c(Ebreak) -> (Cause.Breakpoint, d.pc),
+      c(Ecall) -> (Cause.EcallM, 0.U(32.W)),
+      ex.io.misaligned -> (Cause.InstMisaligned, ex.io.target),
+      loadMis -> (Cause.LoadMisaligned, addr),
+      storeMis -> (Cause.StoreMisaligned, addr)
+    )
   )
-  val trap = causes.map(_._1).reduce(_ || _)
-  mem.io.kill := trap
+
+  val mask = Lsu.mask(size, off)
+  io.dmem.raddr := addr
+  io.dmem.waddr := addr
+  io.dmem.wdata := Lsu.storeData(size, d.rs2)
+  io.dmem.wmask := mask
+  io.dmem.wen := c(MemWrite) && !trap
+  val loadData = Lsu.loadValue(funct3, off, io.dmem.rdata)
 
   csr.io.trap.valid := trap
   csr.io.trap.bits.pc := d.pc
-  csr.io.trap.bits.cause := PriorityMux(causes.map { case (v, (k, _)) => v -> k.U(32.W) })
-  csr.io.trap.bits.tval := PriorityMux(causes.map { case (v, (_, t)) => v -> t })
+  csr.io.trap.bits.cause := cause
+  csr.io.trap.bits.tval := tval
   csr.io.mret := c(Mret) && !trap
   csr.io.wen := c(Csr) && !trap
 
   // Write-back
-  wb.io.sel := c(WbSel)
-  wb.io.alu := ex.io.alu
-  wb.io.mem := mem.io.loadData
-  wb.io.pc := d.pc
-  wb.io.csr := csr.io.rdata
-  rf.io.wen := c(RegWrite) && !trap
-  rf.io.rd := inst(11, 7)
-  rf.io.wdata := wb.io.wdata
-
-  // Next PC
-  fetch.io.next := MuxCase(
-    d.pc + 4.U,
-    Seq(
-      trap -> csr.io.mtvec,
-      c(Mret) -> csr.io.mepc,
-      ex.io.redirect -> ex.io.target
-    )
+  val wdata = MuxLookup(c(WbSel), ex.io.alu)(
+    Seq(Wb.Mem.U -> loadData, Wb.Pc4.U -> (d.pc + 4.U), Wb.Csr.U -> csr.io.rdata)
   )
+  val rd = inst(11, 7)
+  val wen = c(RegWrite) && !trap && rd =/= 0.U
+  rf.io.wen := wen
+  rf.io.rd := rd
+  rf.io.wdata := wdata
+
+  val next = MuxCase(
+    d.pc + 4.U,
+    Seq(trap -> csr.io.mtvec, c(Mret) -> csr.io.mepc, ex.io.redirect -> ex.io.target)
+  )
+  fetch.io.next := next
+
+  // Retirement: one instruction per cycle
+  val order = RegInit(0.U(64.W))
+  order := order + 1.U
+  val r = io.rvfi
+  r.valid := true.B
+  r.order := order
+  r.insn := inst
+  r.trap := trap
+  r.halt := false.B
+  r.intr := false.B
+  r.mode := 3.U
+  r.ixl := 1.U
+  r.rs1Addr := Mux(c(UsesRs1), inst(19, 15), 0.U)
+  r.rs2Addr := Mux(c(UsesRs2), inst(24, 20), 0.U)
+  r.rs1Rdata := Mux(c(UsesRs1), d.rs1, 0.U)
+  r.rs2Rdata := Mux(c(UsesRs2), d.rs2, 0.U)
+  r.rdAddr := Mux(wen, rd, 0.U)
+  r.rdWdata := Mux(wen, wdata, 0.U)
+  r.pcRdata := d.pc
+  r.pcWdata := next
+  val access = (c(MemRead) || c(MemWrite)) && !trap
+  r.memAddr := Mux(access, Cat(addr(31, 2), 0.U(2.W)), 0.U)
+  r.memRmask := Mux(c(MemRead) && !trap, mask, 0.U)
+  r.memWmask := Mux(c(MemWrite) && !trap, mask, 0.U)
+  r.memRdata := Mux(c(MemRead) && !trap, io.dmem.rdata, 0.U)
+  r.memWdata := Mux(c(MemWrite) && !trap, io.dmem.wdata, 0.U)
 }
