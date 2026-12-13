@@ -1,0 +1,13 @@
+target/
+project/target/
+project/project/
+build/
+test_run_dir/
+*.vcd
+*.fst
+.bsp/
+.metals/
+.bloop/
+.idea/
+.vscode/
+.DS_Store
