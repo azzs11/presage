@@ -14,12 +14,14 @@ class StoreEvent extends Bundle {
   val mask = UInt(4.W)
 }
 
-/** Unified memory with one fetch port and one data port, both read combinationally.
+/** Unified memory with one fetch port and one data port.
   *
-  * Addresses wrap modulo the memory size; the base address is implied by the high bits being
-  * ignored. `load` writes a whole word and takes priority over the data port.
+  * With `syncRead`, reads return data the cycle after the address is given, as block RAM does, and
+  * a read of a word written in the same cycle returns the new data. Otherwise reads are
+  * combinational. Addresses wrap modulo the memory size. `load` writes a whole word and takes
+  * priority over the data port.
   */
-class UnifiedMemory(bytes: Int) extends Module {
+class UnifiedMemory(bytes: Int, syncRead: Boolean = false) extends Module {
   require(isPow2(bytes) && bytes >= 4)
   private val words = bytes / 4
   private val aw = log2Ceil(words)
@@ -33,36 +35,56 @@ class UnifiedMemory(bytes: Int) extends Module {
   private def index(a: UInt) = a(aw + 1, 2)
   private def bytesOf(w: UInt) = w.asTypeOf(Vec(4, UInt(8.W)))
 
-  val mem = Mem(words, Vec(4, UInt(8.W)))
-  io.inst.data := mem.read(index(io.inst.addr)).asUInt
-  io.data.rdata := mem.read(index(io.data.addr)).asUInt
-
   // One write port: the load port, when active, replaces the data port's request.
-  val load = io.load.valid
-  val waddr = Mux(load, io.load.bits.addr, io.data.addr)
-  val wdata = Mux(load, io.load.bits.data, io.data.wdata)
-  val wmask = Mux(load, "b1111".U(4.W), io.data.wmask)
-  when(load || io.data.wen) {
-    mem.write(index(waddr), bytesOf(wdata), wmask.asBools)
+  private val load = io.load.valid
+  private val wen = load || io.data.wen
+  private val waddr = index(Mux(load, io.load.bits.addr, io.data.waddr))
+  private val wdata = bytesOf(Mux(load, io.load.bits.data, io.data.wdata))
+  private val wmask = Mux(load, "b1111".U(4.W), io.data.wmask).asBools
+
+  if (syncRead) {
+    val mem = SyncReadMem(words, Vec(4, UInt(8.W)), SyncReadMem.WriteFirst)
+    io.inst.data := mem.read(index(io.inst.addr)).asUInt
+    io.data.rdata := mem.read(index(io.data.raddr)).asUInt
+    when(wen)(mem.write(waddr, wdata, wmask))
+  } else {
+    val mem = Mem(words, Vec(4, UInt(8.W)))
+    io.inst.data := mem.read(index(io.inst.addr)).asUInt
+    io.data.rdata := mem.read(index(io.data.raddr)).asUInt
+    when(wen)(mem.write(waddr, wdata, wmask))
   }
 }
 
-/** Core plus memory, with a load port for the testbench and a monitor of every store. */
-class Soc(memBytes: Int = 64 * 1024) extends Module {
+sealed trait CoreKind
+object CoreKind {
+  case object SingleCycle extends CoreKind
+  case object Pipelined extends CoreKind
+  val all: Seq[CoreKind] = Seq(SingleCycle, Pipelined)
+}
+
+/** Core plus memory, with a load port for the testbench, a monitor of every store, and the core's
+  * retirement trace.
+  */
+class Soc(memBytes: Int = 64 * 1024, kind: CoreKind = CoreKind.Pipelined) extends Module {
   val io = IO(new Bundle {
     val load = Flipped(Valid(new LoadWord))
     val store = Valid(new StoreEvent)
+    val rvfi = Output(new Rvfi)
   })
-  val core = Module(new Core)
-  val memory = Module(new UnifiedMemory(memBytes))
+  val core: CoreModule = kind match {
+    case CoreKind.SingleCycle => Module(new SingleCycleCore)
+    case CoreKind.Pipelined   => Module(new PipelinedCore)
+  }
+  val memory = Module(new UnifiedMemory(memBytes, syncRead = kind == CoreKind.Pipelined))
 
   memory.io.inst <> core.io.imem
   memory.io.data <> core.io.dmem
   memory.io.data.wen := core.io.dmem.wen && !reset.asBool
   memory.io.load := io.load
+  io.rvfi := core.io.rvfi
 
   io.store.valid := memory.io.data.wen
-  io.store.bits.addr := core.io.dmem.addr
+  io.store.bits.addr := core.io.dmem.waddr
   io.store.bits.data := core.io.dmem.wdata
   io.store.bits.mask := core.io.dmem.wmask
 }
