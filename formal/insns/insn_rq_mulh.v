@@ -32,7 +32,12 @@ module rvfi_insn_rq_mulh (
 
   wire [31:0] a = rvfi_rs1_rdata;
   wire [31:0] b = rvfi_rs2_rdata;
+`ifdef RISCV_FORMAL_ALTOPS
+  // the core built with altops makes the same replacement (see XrqUnit)
+  wire signed [63:0] prod = {a, b} ^ 64'h 5ca1ab1e_0ddba115;
+`else
   wire signed [63:0] prod = $signed({{32{a[31]}}, a}) * $signed({{32{b[31]}}, b});
+`endif
 
   // round(a * b / 2^31), ties toward +inf; MIN * MIN gives MAX
   wire signed [63:0] rounded = (prod + 64'sd 1073741824) >>> 31;

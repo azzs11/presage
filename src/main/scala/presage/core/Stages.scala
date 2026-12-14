@@ -12,8 +12,10 @@ object CoreParams {
   *
   * @param xrq
   *   the Xrq requantization instructions and the rqshift CSR
+  * @param altops
+  *   for riscv-formal only: XrqUnit's multiplier is replaced (see XrqUnit)
   */
-final case class CoreConfig(xrq: Boolean = false)
+final case class CoreConfig(xrq: Boolean = false, altops: Boolean = false)
 
 class InstPort extends Bundle {
   val addr = Output(UInt(32.W))
@@ -194,7 +196,7 @@ class Execute(cfg: CoreConfig = CoreConfig()) extends Module {
   io.alu := alu.io.out
   io.result := alu.io.out
   if (cfg.xrq) {
-    val rq = Module(new XrqUnit)
+    val rq = Module(new XrqUnit(cfg.altops))
     rq.io.op := io.inst(14, 12)
     rq.io.a := io.rs1
     rq.io.b := io.rs2

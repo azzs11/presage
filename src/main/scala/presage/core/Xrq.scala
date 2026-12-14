@@ -10,8 +10,14 @@ import chisel3.util._
   *   - rq.mulsr: round(a * b / 2^(31 - s)), ties toward +inf, clipped to int32, where s is rqshift
   *     clamped to -31..30.
   *   - rq.clip: min(max(a, sext(b[15:0])), sext(b[31:16])).
+  *
+  * With `altops` the 64-bit product is replaced by {a, b} XOR a constant, as riscv-formal's
+  * RISCV_FORMAL_ALTOPS does for multipliers, which its solvers cannot reason about in reasonable
+  * time. The instruction models (formal/insns) make the same replacement under that define, so the
+  * riscv-formal checks then cover decode, operands, rqshift and writeback; the arithmetic with the
+  * real product is proved separately (proofs/requant/impl.saw, H1-H4 and M1-M4).
   */
-class XrqUnit extends Module {
+class XrqUnit(altops: Boolean = false) extends Module {
   val io = IO(new Bundle {
     val op = Input(UInt(3.W)) // funct3
     val a = Input(UInt(32.W))
@@ -24,7 +30,8 @@ class XrqUnit extends Module {
 
   val a = io.a.asSInt
   val b = io.b.asSInt
-  val prod = a * b // 64 bits, shared by rq.mulh and rq.mulsr
+  val prod = // 64 bits, shared by rq.mulh and rq.mulsr
+    if (altops) (Cat(io.a, io.b) ^ "h5ca1ab1e0ddba115".U(64.W)).asSInt else a * b
 
   // rq.mulh
   val mulhSat = io.a === Min && io.b === Min

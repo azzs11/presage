@@ -1,7 +1,8 @@
 // riscv-formal wrapper: the core alone, with instruction and load data left
 // unconstrained so the solver can choose any instruction stream and memory
 // contents. PRESAGE_CORE names the core module (SingleCycleCore or
-// PipelinedCore); both have the same ports.
+// PipelinedCore); both have the same ports. PRESAGE_XRQ adds the rqshift CSR
+// channel of a core built with Xrq.
 
 module rvfi_wrapper (
   input clock,
@@ -50,5 +51,11 @@ module rvfi_wrapper (
     .io_rvfi_memWmask  (rvfi_mem_wmask),
     .io_rvfi_memRdata  (rvfi_mem_rdata),
     .io_rvfi_memWdata  (rvfi_mem_wdata)
+`ifdef PRESAGE_XRQ
+   ,.io_rvfi_csrRqshift_rmask (rvfi_csr_rqshift_rmask),
+    .io_rvfi_csrRqshift_wmask (rvfi_csr_rqshift_wmask),
+    .io_rvfi_csrRqshift_rdata (rvfi_csr_rqshift_rdata),
+    .io_rvfi_csrRqshift_wdata (rvfi_csr_rqshift_wdata)
+`endif
   );
 endmodule

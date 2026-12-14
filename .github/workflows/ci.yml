@@ -40,7 +40,7 @@ jobs:
     runs-on: ubuntu-24.04
     strategy:
       matrix:
-        core: [single, pipelined]
+        core: [single, pipelined, single-xrq, pipelined-xrq]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
