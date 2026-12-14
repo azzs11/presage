@@ -1,10 +1,9 @@
 package presage.core
 
 import java.nio.file.{Files, Path, Paths}
-import scala.sys.process._
 import chisel3.simulator.scalatest.ChiselSim
 import org.scalatest.freespec.AnyFreeSpec
-import presage.sim.{Commit, Coverage, Elf, RandomProgram, SocRunner}
+import presage.sim.{Commit, Coverage, Elf, RandomProgram, SocRunner, Toolchain}
 
 /** Random programs run on both cores and on Spike; every retirement must match Spike's.
   *
@@ -21,56 +20,20 @@ class DifferentialSpec extends AnyFreeSpec with ChiselSim {
     first until first + count
   }
 
-  private val cross =
-    if (Seq("sh", "-c", "command -v riscv64-elf-gcc").!(ProcessLogger(_ => ())) == 0) "riscv64-elf-"
-    else "riscv64-unknown-elf-"
-
   private def build(seed: Long): Path = {
     Files.createDirectories(Out)
     val src = Out.resolve(s"seed$seed.S")
     val elf = Out.resolve(s"seed$seed.elf")
     Files.writeString(src, RandomProgram(seed))
-    val cmd = Seq(
-      s"${cross}gcc",
-      "-march=rv32i_zicsr",
-      "-mabi=ilp32",
-      "-nostdlib",
-      "-nostartfiles",
-      "-static",
-      "-Iprograms/common",
-      "-Tprograms/common/link.ld",
-      "-Wl,--no-warn-rwx-segments",
-      src.toString,
-      "-o",
-      elf.toString
-    )
-    assert(cmd.! == 0, s"seed $seed does not assemble")
+    assert(Toolchain.assemble(src, elf), s"seed $seed does not assemble")
     elf
-  }
-
-  /** Spike's retirements, up to and including the store to tohost. */
-  private def spike(elf: Path, tohost: Long): Vector[Commit] = {
-    val log = Paths.get(elf.toString.stripSuffix(".elf") + ".spike.log")
-    val pb = new java.lang.ProcessBuilder(
-      "spike",
-      "--isa=rv32i_zicsr",
-      "-l",
-      "--log-commits",
-      elf.toString
-    )
-    pb.redirectError(log.toFile).redirectOutput(java.lang.ProcessBuilder.Redirect.DISCARD)
-    assert(pb.start().waitFor() == 0, s"spike failed on $elf")
-    val all = Commit.fromSpikeLog(log, Base)
-    val end = all.indexWhere(c => c.store.exists { case (a, d, _) => a == tohost && d != 0 })
-    assert(end >= 0, "spike never wrote tohost")
-    all.take(end + 1)
   }
 
   "random programs retire identically on both cores and Spike" in {
     val programs = seeds.map { s =>
       val elf = build(s)
       val e = Elf.load(elf)
-      (s, elf, e, spike(elf, e.symbols("tohost")))
+      (s, elf, e, Toolchain.spikeCommits(elf, e.symbols("tohost"), Base, xrq = false))
     }
     val failures = Seq.newBuilder[String]
     val coverage = new Coverage
@@ -95,7 +58,7 @@ class DifferentialSpec extends AnyFreeSpec with ChiselSim {
     Files.writeString(Out.resolve("coverage.txt"), coverage.report + "\n")
     assert(coverage.missing.isEmpty, s"coverage bins never hit: ${coverage.missing.mkString(", ")}")
     info(
-      s"all ${Coverage.AllBins.size} coverage bins hit; counts in ${Out.resolve("coverage.txt")}"
+      s"all ${coverage.bins.size} coverage bins hit; counts in ${Out.resolve("coverage.txt")}"
     )
   }
 }

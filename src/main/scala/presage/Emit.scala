@@ -1,18 +1,20 @@
 package presage
 
 import circt.stage.ChiselStage
-import presage.core.{PipelinedCore, SingleCycleCore}
+import presage.core.{CoreConfig, PipelinedCore, SingleCycleCore, XrqUnit}
 
 /** Writes a core as plain SystemVerilog that Yosys can read, for formal verification.
   *
-  * Usage: Emit <single|pipelined> <output-dir>
+  * Usage: Emit <single|pipelined|xrq-unit> <output-dir> [xrq]
   */
 object Emit {
   def main(args: Array[String]): Unit = {
-    val Array(kind, dir) = args
-    val gen = kind match {
-      case "single"    => () => new SingleCycleCore
-      case "pipelined" => () => new PipelinedCore
+    val (kind, dir) = (args(0), args(1))
+    val cfg = CoreConfig(xrq = args.drop(2).contains("xrq"))
+    val gen: () => chisel3.RawModule = kind match {
+      case "single"    => () => new SingleCycleCore(cfg)
+      case "pipelined" => () => new PipelinedCore(cfg)
+      case "xrq-unit"  => () => new XrqUnit
       case other       => sys.error(s"unknown core '$other'")
     }
     ChiselStage.emitSystemVerilogFile(

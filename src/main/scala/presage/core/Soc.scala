@@ -65,15 +65,19 @@ object CoreKind {
 /** Core plus memory, with a load port for the testbench, a monitor of every store, and the core's
   * retirement trace.
   */
-class Soc(memBytes: Int = 64 * 1024, kind: CoreKind = CoreKind.Pipelined) extends Module {
+class Soc(
+    memBytes: Int = 64 * 1024,
+    kind: CoreKind = CoreKind.Pipelined,
+    cfg: CoreConfig = CoreConfig()
+) extends Module {
   val io = IO(new Bundle {
     val load = Flipped(Valid(new LoadWord))
     val store = Valid(new StoreEvent)
-    val rvfi = Output(new Rvfi)
+    val rvfi = Output(new Rvfi(cfg.xrq))
   })
   val core: CoreModule = kind match {
-    case CoreKind.SingleCycle => Module(new SingleCycleCore)
-    case CoreKind.Pipelined   => Module(new PipelinedCore)
+    case CoreKind.SingleCycle => Module(new SingleCycleCore(cfg))
+    case CoreKind.Pipelined   => Module(new PipelinedCore(cfg))
   }
   val memory = Module(new UnifiedMemory(memBytes, syncRead = kind == CoreKind.Pipelined))
 

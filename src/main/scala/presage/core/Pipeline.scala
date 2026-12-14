@@ -32,13 +32,14 @@ class ExMem extends Bundle {
   val target = UInt(32.W)
   val misTarget = Bool()
   val next = UInt(32.W) // next PC when no trap
+  val rqshift = UInt(32.W) // rqshift as read in EX, for RVFI
 }
 
-class MemWb extends Bundle {
+class MemWb(xrq: Boolean) extends Bundle {
   val wen = Bool()
   val rd = UInt(5.W)
   val wdata = UInt(32.W)
-  val rvfi = new Rvfi
+  val rvfi = new Rvfi(xrq)
 }
 
 /** Five-stage RV32I pipeline: IF, ID, EX, MEM, WB.
@@ -50,17 +51,19 @@ class MemWb extends Bundle {
   *   - Branches and jumps resolve in EX, predicted not taken: a taken one flushes IF and ID.
   *   - Exceptions, CSR accesses and mret take effect in MEM, the single commit point, and flush
   *     every younger instruction. Nothing architectural changes before MEM.
+  *   - With Xrq, rq.mulsr reads rqshift in EX. It waits in ID while a CSR instruction is in EX, so
+  *     that instruction has committed by the time rq.mulsr reads.
   */
-class PipelinedCore extends CoreModule {
-  val io = IO(new CoreIO)
+class PipelinedCore(cfg: CoreConfig = CoreConfig()) extends CoreModule {
+  val io = IO(new CoreIO(cfg))
 
   val ifid = RegInit(0.U.asTypeOf(new IfId))
   val idex = RegInit(0.U.asTypeOf(new IdEx))
   val exmem = RegInit(0.U.asTypeOf(new ExMem))
-  val memwb = RegInit(0.U.asTypeOf(new MemWb))
+  val memwb = RegInit(0.U.asTypeOf(new MemWb(cfg.xrq)))
 
   val rf = Module(new RegFile(bypass = true))
-  val csr = Module(new CsrFile)
+  val csr = Module(new CsrFile(cfg))
 
   // Signals from later stages that steer earlier ones
   val memRedirect = Wire(Bool())
@@ -88,7 +91,7 @@ class PipelinedCore extends CoreModule {
 
   // ---------------- ID ----------------
   val idInst = ifid.inst
-  val idCtrl = Fields.table.decode(idInst)
+  val idCtrl = Fields.tableFor(cfg).decode(idInst)
   val immGen = Module(new ImmGen)
   immGen.io.inst := idInst
   immGen.io.kind := idCtrl(ImmType)
@@ -100,8 +103,11 @@ class PipelinedCore extends CoreModule {
   // A load or CSR read in EX produces its value in MEM: a dependent instruction waits a cycle.
   val exRd = idex.inst(11, 7)
   val exLateData = idex.valid && idex.ctrl(RegWrite) && (idex.ctrl(MemRead) || idex.ctrl(Csr))
-  stall := ifid.valid && exLateData && exRd =/= 0.U &&
+  val useStall = exLateData && exRd =/= 0.U &&
     ((idCtrl(UsesRs1) && idRs1 === exRd) || (idCtrl(UsesRs2) && idRs2 === exRd))
+  val idMulsr = idCtrl(IsXrq) && idInst(14, 12) === Xrq.Op.Mulsr.U
+  val csrStall = idMulsr && idex.valid && idex.ctrl(Csr)
+  stall := ifid.valid && (useStall || csrStall)
 
   when(memRedirect || exRedirect || stall) {
     idex.valid := false.B
@@ -130,13 +136,14 @@ class PipelinedCore extends CoreModule {
   val exRs1 = forward(exRs1Addr, idex.rs1)
   val exRs2 = forward(exRs2Addr, idex.rs2)
 
-  val ex = Module(new Execute)
+  val ex = Module(new Execute(cfg))
   ex.io.pc := idex.pc
   ex.io.inst := idex.inst
   ex.io.imm := idex.imm
   ex.io.rs1 := exRs1
   ex.io.rs2 := exRs2
   ex.io.ctrl := idex.ctrl
+  ex.io.rqshift := csr.io.rqshift
 
   exRedirect := idex.valid && ex.io.redirect && !memRedirect
   exTarget := ex.io.target
@@ -147,12 +154,13 @@ class PipelinedCore extends CoreModule {
   exmem.inst := idex.inst
   exmem.ctrl := idex.ctrl
   exmem.addr := ex.io.alu
-  exmem.result := Mux(idex.ctrl(WbSel) === Wb.Pc4.U, idex.pc + 4.U, ex.io.alu)
+  exmem.result := Mux(idex.ctrl(WbSel) === Wb.Pc4.U, idex.pc + 4.U, ex.io.result)
   exmem.rs1 := exRs1
   exmem.rs2 := exRs2
   exmem.target := ex.io.target
   exmem.misTarget := ex.io.misaligned
   exmem.next := Mux(ex.io.redirect, ex.io.target, idex.pc + 4.U)
+  exmem.rqshift := csr.io.rqshift
 
   // ---------------- MEM (commit point) ----------------
   val m = exmem
@@ -233,6 +241,15 @@ class PipelinedCore extends CoreModule {
   r.memWmask := Mux(store, mask, 0.U)
   r.memRdata := Mux(load, io.dmem.rdata, 0.U)
   r.memWdata := Mux(store, io.dmem.wdata, 0.U)
+  r.csrRqshift.foreach { f =>
+    val csrHit = m.valid && mc(Csr) && !trap && m.inst(31, 20) === CsrAddr.Rqshift.U
+    val mulsr = m.valid && mc(IsXrq) && funct3 === Xrq.Op.Mulsr.U && !trap
+    val write = csrHit && csr.io.writes
+    f.rmask := Mux(csrHit || mulsr, ~0.U(32.W), 0.U)
+    f.rdata := Mux(csrHit, csr.io.rqshift, Mux(mulsr, m.rqshift, 0.U))
+    f.wmask := Mux(write, ~0.U(32.W), 0.U)
+    f.wdata := Mux(write, csr.io.wdata, 0.U)
+  }
 
   // ---------------- WB ----------------
   rf.io.wen := memwb.wen

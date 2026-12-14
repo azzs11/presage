@@ -66,7 +66,8 @@ final case class Ctrl(
     ebreak: Boolean = false,
     mret: Boolean = false,
     rs1: Boolean = false,
-    rs2: Boolean = false
+    rs2: Boolean = false,
+    xrq: Boolean = false
 )
 
 final case class Insn(name: String, pattern: String, ctrl: Ctrl) extends DecodePattern {
@@ -185,6 +186,29 @@ object Rv32i {
   )
 }
 
+/** Xrq: requantization instructions in the custom-0 opcode (proofs/requant/Xrq.cry). */
+object Xrq {
+  val Opcode = "0001011"
+  object Op {
+    val Mulh = 0
+    val Rshr = 1
+    val Mulsr = 2
+    val Clip = 3
+  }
+  private def rq(name: String, f3: String) =
+    Insn(
+      name,
+      "0000000??????????" + f3 + "?????" + Opcode,
+      Ctrl(bSel = BSel.Rs2, regWrite = true, rs1 = true, rs2 = true, xrq = true)
+    )
+  val all: Seq[Insn] = Seq(
+    rq("rq.mulh", "000"),
+    rq("rq.rshr", "001"),
+    rq("rq.mulsr", "010"),
+    rq("rq.clip", "011")
+  )
+}
+
 class BoolField(val name: String, f: Ctrl => Boolean) extends BoolDecodeField[Insn] {
   override def default: BitPat = n
   def genTable(op: Insn): BitPat = if (f(op.ctrl)) y else n
@@ -215,6 +239,7 @@ object Fields {
   object Mret extends BoolField("mret", _.mret)
   object UsesRs1 extends BoolField("usesRs1", _.rs1)
   object UsesRs2 extends BoolField("usesRs2", _.rs2)
+  object IsXrq extends BoolField("xrq", _.xrq)
 
   val all: Seq[DecodeField[Insn, _ <: Data]] = Seq(
     Legal,
@@ -234,8 +259,14 @@ object Fields {
     Ebreak,
     Mret,
     UsesRs1,
-    UsesRs2
+    UsesRs2,
+    IsXrq
   )
 
-  def table: DecodeTable[Insn] = new DecodeTable(Rv32i.all, all)
+  def instructions(cfg: CoreConfig): Seq[Insn] =
+    Rv32i.all ++ (if (cfg.xrq) Xrq.all else Nil)
+
+  /** Decoder for a configuration. Every configuration has the same bundle type as `table`. */
+  def tableFor(cfg: CoreConfig): DecodeTable[Insn] = new DecodeTable(instructions(cfg), all)
+  def table: DecodeTable[Insn] = tableFor(CoreConfig())
 }

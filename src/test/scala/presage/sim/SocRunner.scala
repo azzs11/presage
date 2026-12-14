@@ -21,7 +21,8 @@ final case class Retire(
     memRmask: Int,
     memWmask: Int,
     memRdata: Long,
-    memWdata: Long
+    memWdata: Long,
+    rqshift: Option[Long] = None // rqshift as read, when the instruction read it
 )(val cycle: Long) {
   override def toString: String =
     f"[$cycle%5d] pc=$pc%08x insn=$insn%08x trap=$trap rd=x$rdAddr=$rdWdata%08x " +
@@ -86,7 +87,8 @@ class SocRunner(dut: Soc, memBytes: Int) {
           u(r.memRmask).toInt,
           u(r.memWmask).toInt,
           u(r.memRdata),
-          u(r.memWdata)
+          u(r.memWdata),
+          r.csrRqshift.flatMap(f => Option.when(u(f.rmask) != 0)(u(f.rdata)))
         )(cycle)
       )
   }

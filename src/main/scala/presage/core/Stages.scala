@@ -8,6 +8,13 @@ object CoreParams {
   val ResetVector = BigInt("80000000", 16)
 }
 
+/** Build-time options shared by both cores.
+  *
+  * @param xrq
+  *   the Xrq requantization instructions and the rqshift CSR
+  */
+final case class CoreConfig(xrq: Boolean = false)
+
 class InstPort extends Bundle {
   val addr = Output(UInt(32.W))
   val data = Input(UInt(32.W))
@@ -23,10 +30,18 @@ class DataPort extends Bundle {
   val wen = Output(Bool())
 }
 
+/** RVFI channel of one CSR: masks of the bits read and written, and their values. */
+class RvfiCsr extends Bundle {
+  val rmask = UInt(32.W)
+  val wmask = UInt(32.W)
+  val rdata = UInt(32.W)
+  val wdata = UInt(32.W)
+}
+
 /** RISC-V Formal Interface: one retired instruction (or trap) per valid cycle. Memory fields use
   * word-aligned addresses with byte-lane masks.
   */
-class Rvfi extends Bundle {
+class Rvfi(xrq: Boolean = false) extends Bundle {
   val valid = Bool()
   val order = UInt(64.W)
   val insn = UInt(32.W)
@@ -48,12 +63,13 @@ class Rvfi extends Bundle {
   val memWmask = UInt(4.W)
   val memRdata = UInt(32.W)
   val memWdata = UInt(32.W)
+  val csrRqshift = if (xrq) Some(new RvfiCsr) else None
 }
 
-class CoreIO extends Bundle {
+class CoreIO(cfg: CoreConfig = CoreConfig()) extends Bundle {
   val imem = new InstPort
   val dmem = new DataPort
-  val rvfi = Output(new Rvfi)
+  val rvfi = Output(new Rvfi(cfg.xrq))
 }
 
 abstract class CoreModule extends Module {
@@ -122,7 +138,7 @@ class Fetch extends Module {
   io.out.inst := io.imem.data
 }
 
-class Decode extends Module {
+class Decode(cfg: CoreConfig = CoreConfig()) extends Module {
   val io = IO(new Bundle {
     val in = Input(new FetchOut)
     val rs1Addr = Output(UInt(5.W))
@@ -132,7 +148,7 @@ class Decode extends Module {
     val out = Output(new DecodeOut)
   })
   val inst = io.in.inst
-  val ctrl = Fields.table.decode(inst)
+  val ctrl = Fields.tableFor(cfg).decode(inst)
   val imm = Module(new ImmGen)
   imm.io.inst := inst
   imm.io.kind := ctrl(ImmType)
@@ -148,7 +164,7 @@ class Decode extends Module {
 }
 
 /** ALU, branch condition and jump target for one instruction, given its operand values. */
-class Execute extends Module {
+class Execute(cfg: CoreConfig = CoreConfig()) extends Module {
   val io = IO(new Bundle {
     val pc = Input(UInt(32.W))
     val inst = Input(UInt(32.W))
@@ -156,7 +172,9 @@ class Execute extends Module {
     val rs1 = Input(UInt(32.W))
     val rs2 = Input(UInt(32.W))
     val ctrl = Input(Fields.table.bundle)
-    val alu = Output(UInt(32.W))
+    val rqshift = Input(UInt(32.W))
+    val alu = Output(UInt(32.W)) // address for loads and stores
+    val result = Output(UInt(32.W)) // value for rd, unless a load, CSR read or jump
     val redirect = Output(Bool())
     val target = Output(UInt(32.W))
     val misaligned = Output(Bool())
@@ -174,6 +192,15 @@ class Execute extends Module {
 
   val taken = c(Jal) || c(Jalr) || (c(Branch) && br.io.taken)
   io.alu := alu.io.out
+  io.result := alu.io.out
+  if (cfg.xrq) {
+    val rq = Module(new XrqUnit)
+    rq.io.op := io.inst(14, 12)
+    rq.io.a := io.rs1
+    rq.io.b := io.rs2
+    rq.io.rqshift := io.rqshift
+    when(c(IsXrq))(io.result := rq.io.out)
+  }
   io.target := Mux(c(Jalr), Cat(alu.io.out(31, 1), 0.U(1.W)), io.pc + io.imm)
   io.misaligned := taken && io.target(1, 0) =/= 0.U
   io.redirect := taken && !io.misaligned

@@ -21,6 +21,7 @@ object CsrAddr {
   val Tselect = 0x7a0
   val Tdata1 = 0x7a1
   val Tdata2 = 0x7a2
+  val Rqshift = 0x7c0 // Xrq
 }
 
 object Cause {
@@ -41,9 +42,10 @@ class TrapInfo extends Bundle {
 /** Machine-mode CSRs for an M-only hart without interrupts.
   *
   * mstatus keeps MIE and MPIE; MPP reads as M. mie and mip read zero. mtvec is direct mode only.
-  * The trigger CSRs exist but read zero, the encoding for a hart without debug triggers.
+  * The trigger CSRs exist but read zero, the encoding for a hart without debug triggers. With Xrq,
+  * rqshift is a plain read/write register.
   */
-class CsrFile extends Module {
+class CsrFile(cfg: CoreConfig = CoreConfig()) extends Module {
   val io = IO(new Bundle {
     val addr = Input(UInt(12.W))
     val cmd = Input(UInt(2.W)) // funct3(1,0): 1 write, 2 set, 3 clear
@@ -56,6 +58,8 @@ class CsrFile extends Module {
     val mret = Input(Bool())
     val mtvec = Output(UInt(32.W))
     val mepc = Output(UInt(32.W))
+    val rqshift = Output(UInt(32.W))
+    val wdata = Output(UInt(32.W)) // value a CSR write stores
   })
 
   val mie = RegInit(false.B)
@@ -65,6 +69,7 @@ class CsrFile extends Module {
   val mepc = RegInit(0.U(32.W))
   val mcause = RegInit(0.U(32.W))
   val mtval = RegInit(0.U(32.W))
+  val rqshift = RegInit(0.U(32.W))
 
   val mstatus = Cat(0.U(19.W), "b11".U(2.W), 0.U(3.W), mpie, 0.U(3.W), mie, 0.U(3.W))
   val misa = "h40000100".U(32.W) // MXL=32, I
@@ -88,7 +93,7 @@ class CsrFile extends Module {
     CsrAddr.Tselect -> 0.U,
     CsrAddr.Tdata1 -> 0.U,
     CsrAddr.Tdata2 -> 0.U
-  )
+  ) ++ (if (cfg.xrq) Seq(CsrAddr.Rqshift -> rqshift) else Nil)
 
   val known = readable.map { case (a, _) => io.addr === a.U }.reduce(_ || _)
   val readOnly = io.addr(11, 10) === "b11".U
@@ -101,6 +106,8 @@ class CsrFile extends Module {
       3.U -> (io.rdata & ~io.src)
     )
   )
+
+  io.wdata := wdata
 
   when(io.trap.valid) {
     mepc := io.trap.bits.pc
@@ -123,8 +130,12 @@ class CsrFile extends Module {
       is(CsrAddr.Mcause.U)(mcause := wdata)
       is(CsrAddr.Mtval.U)(mtval := wdata)
     }
+    if (cfg.xrq) {
+      when(io.addr === CsrAddr.Rqshift.U)(rqshift := wdata)
+    }
   }
 
   io.mtvec := mtvec
   io.mepc := mepc
+  io.rqshift := rqshift
 }

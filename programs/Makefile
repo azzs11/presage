@@ -11,8 +11,9 @@ CFLAGS := -march=$(ARCH) -mabi=ilp32 -nostdlib -nostartfiles -static \
 SRCS := $(wildcard asm/*.S)
 ELFS := $(patsubst asm/%.S,$(OUT)/%.elf,$(SRCS))
 SELF := $(patsubst selftest/%.S,$(OUT)/selftest/%.elf,$(wildcard selftest/*.S))
+XRQ  := $(patsubst xrq/%.S,$(OUT)/xrq/%.elf,$(wildcard xrq/*.S))
 
-all: $(ELFS) $(SELF)
+all: $(ELFS) $(SELF) $(XRQ)
 
 $(OUT)/%.elf: asm/%.S common/test.h common/link.ld | $(OUT)
 	$(CC) $(CFLAGS) $< -o $@
@@ -20,7 +21,10 @@ $(OUT)/%.elf: asm/%.S common/test.h common/link.ld | $(OUT)
 $(OUT)/selftest/%.elf: selftest/%.S common/test.h common/link.ld | $(OUT)/selftest
 	$(CC) $(CFLAGS) $< -o $@
 
-$(OUT) $(OUT)/selftest:
+$(OUT)/xrq/%.elf: xrq/%.S common/test.h common/xrq.h common/link.ld | $(OUT)/xrq
+	$(CC) $(CFLAGS) $< -o $@
+
+$(OUT) $(OUT)/selftest $(OUT)/xrq:
 	mkdir -p $@
 
 clean:

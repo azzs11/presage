@@ -10,15 +10,18 @@ import scala.util.Random
   *   - A trap handler resumes at the next instruction, so illegal instructions, ecall, ebreak and
   *     misaligned accesses can appear anywhere. The handler uses t6 only.
   *   - s0 and t6 are never destinations of generated instructions.
+  *   - With `xrq`, a fifth of the instructions are Xrq instructions, rqshift accesses, or constants
+  *     at their edges: rounding ties, the most negative value, and shifts outside -31..30.
   */
 object RandomProgram {
   private[sim] val Reserved = Set(8, 31) // s0, t6
   private[sim] val Free = (0 until 32).filterNot(Reserved)
 
-  def apply(seed: Long, length: Int = 300): String = new Gen(new Random(seed), length).program
+  def apply(seed: Long, length: Int = 300, xrq: Boolean = false): String =
+    new Gen(new Random(seed), length, xrq).program
 }
 
-private class Gen(r: Random, n: Int) {
+private class Gen(r: Random, n: Int, xrq: Boolean) {
   import RandomProgram._
 
   private val out = new StringBuilder
@@ -53,7 +56,48 @@ private class Gen(r: Random, n: Int) {
 
   private def pick[T](s: Seq[T]): T = s(r.nextInt(s.size))
 
-  private def instruction(i: Int): Unit = r.nextInt(100) match {
+  private val Rqshift = "0x7c0"
+  private def rq(f3: Int, d: Int, a: Int, b: Int): Unit =
+    emit(s".insn r 0x0b, $f3, 0, ${x(d)}, ${x(a)}, ${x(b)}")
+
+  /** A value at an Xrq edge: a tie for some shift, either sign; the most negative value; a clip
+    * bound pair; or a shift near the clamp limits.
+    */
+  private def edgeValue(): Long = r.nextInt(5) match {
+    case 0 =>
+      val e = 1 + r.nextInt(31)
+      val tie = ((r.nextLong() << e) | (1L << (e - 1))) & 0xffffffffL
+      if (r.nextBoolean()) tie else (-tie) & 0xffffffffL
+    case 1 => 0x80000000L
+    case 2 => ((r.nextInt(256) - 128L) << 16 | (r.nextInt(256) - 128L) & 0xffff) & 0xffffffffL
+    case 3 => (r.nextInt(81) - 40L) & 0xffffffffL
+    case _ => r.nextInt() & 0xffffffffL
+  }
+
+  private def xrqInstruction(): Unit = r.nextInt(12) match {
+    case 0 | 1 => emit(f"li ${x(rd())}, 0x${edgeValue()}%x")
+    case 2     => emit(s"csrw $Rqshift, ${x(rs())}")
+    case 3     => emit(s"csrrwi ${x(rd())}, $Rqshift, ${r.nextInt(32)}")
+    case 4     => emit(s"csrr ${x(rd())}, $Rqshift")
+    case 5 => // a rounding tie for rq.rshr, with high bits in the shift register that must be ignored
+      val e = 1 + r.nextInt(31)
+      val tie = ((r.nextLong() << e) | (1L << (e - 1))) & 0xffffffffL
+      val v = if (r.nextBoolean()) tie else (-tie) & 0xffffffffL
+      val a = rd()
+      emit(f"li ${x(a)}, 0x$v%x")
+      val b = rd()
+      emit(s"li ${x(b)}, ${(r.nextInt(1 << 20) << 5) | e}")
+      rq(1, rd(), a, b)
+    case 6 => // rq.mulsr right after an rqshift write
+      emit(s"csrw $Rqshift, ${x(rs())}")
+      rq(2, rd(), rs(), rs())
+    case _ => rq(r.nextInt(4), rd(), rs(), rs())
+  }
+
+  private def instruction(i: Int): Unit =
+    if (xrq && r.nextInt(5) == 0) xrqInstruction() else rv32i(i)
+
+  private def rv32i(i: Int): Unit = r.nextInt(100) match {
     case k if k < 25 => emit(s"${pick(rOps)} ${x(rd())}, ${x(rs())}, ${x(rs())}")
     case k if k < 40 => emit(s"${pick(iOps)} ${x(rd())}, ${x(rs())}, ${imm12()}")
     case k if k < 47 => emit(s"${pick(shOps)} ${x(rd())}, ${x(rs())}, ${r.nextInt(32)}")

@@ -5,14 +5,14 @@ import chisel3.util._
 import presage.core.Fields._
 
 /** Single-cycle RV32I core with machine-mode traps. Needs combinational-read memory. */
-class SingleCycleCore extends CoreModule {
-  val io = IO(new CoreIO)
+class SingleCycleCore(cfg: CoreConfig = CoreConfig()) extends CoreModule {
+  val io = IO(new CoreIO(cfg))
 
   val fetch = Module(new Fetch)
-  val dec = Module(new Decode)
-  val ex = Module(new Execute)
+  val dec = Module(new Decode(cfg))
+  val ex = Module(new Execute(cfg))
   val rf = Module(new RegFile(bypass = false))
-  val csr = Module(new CsrFile)
+  val csr = Module(new CsrFile(cfg))
 
   io.imem <> fetch.io.imem
   dec.io.in := fetch.io.out
@@ -33,6 +33,7 @@ class SingleCycleCore extends CoreModule {
   ex.io.rs1 := d.rs1
   ex.io.rs2 := d.rs2
   ex.io.ctrl := c
+  ex.io.rqshift := csr.io.rqshift
 
   // CSR access
   val zimm = inst(19, 15)
@@ -76,7 +77,7 @@ class SingleCycleCore extends CoreModule {
   csr.io.wen := c(Csr) && !trap
 
   // Write-back
-  val wdata = MuxLookup(c(WbSel), ex.io.alu)(
+  val wdata = MuxLookup(c(WbSel), ex.io.result)(
     Seq(Wb.Mem.U -> loadData, Wb.Pc4.U -> (d.pc + 4.U), Wb.Csr.U -> csr.io.rdata)
   )
   val rd = inst(11, 7)
@@ -117,4 +118,13 @@ class SingleCycleCore extends CoreModule {
   r.memWmask := Mux(c(MemWrite) && !trap, mask, 0.U)
   r.memRdata := Mux(c(MemRead) && !trap, io.dmem.rdata, 0.U)
   r.memWdata := Mux(c(MemWrite) && !trap, io.dmem.wdata, 0.U)
+  r.csrRqshift.foreach { f =>
+    val csrHit = c(Csr) && !trap && inst(31, 20) === CsrAddr.Rqshift.U
+    val mulsr = c(IsXrq) && funct3 === Xrq.Op.Mulsr.U && !trap
+    val write = csrHit && csr.io.writes
+    f.rmask := Mux(csrHit || mulsr, ~0.U(32.W), 0.U)
+    f.rdata := Mux(csrHit || mulsr, csr.io.rqshift, 0.U)
+    f.wmask := Mux(write, ~0.U(32.W), 0.U)
+    f.wdata := Mux(write, csr.io.wdata, 0.U)
+  }
 }
