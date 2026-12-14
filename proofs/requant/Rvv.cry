@@ -1,0 +1,83 @@
+// RVV 1.0 fixed-point instructions used for int8 requantization, SEW = 32.
+// Transcribed from the RISC-V "V" Vector Extension 1.0: section 3.8 (vxrm
+// rounding modes) and section 12 (vector fixed-point arithmetic).
+module Rvv where
+
+// vxrm encodings (section 3.8).
+rnu = 0 : [2]
+rne = 1 : [2]
+rdn = 2 : [2]
+rod = 3 : [2]
+
+// roundoff_signed(v, d) = (v >> d) + r, with r chosen by vxrm.
+// d is already reduced to the legal range [0, n-1] by the caller.
+roundoff : {n} (fin n, n >= 2) => [2] -> [n] -> [n] -> [n]
+roundoff mode v d = (v >>$ d) + (if r then 1 else 0)
+  where
+    bit i = ((v >> i) && 1) != 0
+    nonzeroBelow k = (v && ((1 << k) - 1)) != 0 // v[k-1:0] != 0
+    r = if d == 0 then False
+        else if mode == rnu then bit (d - 1)
+        else if mode == rne then bit (d - 1) /\ (nonzeroBelow (d - 1) \/ bit d)
+        else if mode == rdn then False
+        else ~ (bit d) /\ nonzeroBelow d
+
+clip32 : [64] -> [32]
+clip32 v =
+  if v >$ sext (0x7fffffff : [32]) then 0x7fffffff
+  else if v <$ sext (0x80000000 : [32]) then 0x80000000
+  else drop v
+
+// vsadd: saturating signed add.
+vsadd : [32] -> [32] -> [32]
+vsadd a b = clip32 (sext a + sext b)
+
+// vsmul: clip(roundoff_signed(vs2 * vs1, SEW - 1)).
+vsmul : [2] -> [32] -> [32] -> [32]
+vsmul mode a b = clip32 (roundoff mode (sext a * sext b) 31)
+
+// vssra: roundoff_signed(vs2, vs1[log2(SEW)-1:0]); no saturation.
+vssra : [2] -> [32] -> [32] -> [32]
+vssra mode x s = roundoff mode x (s && 31)
+
+// vsra: plain arithmetic shift.
+vsra : [32] -> [32] -> [32]
+vsra x s = x >>$ (s && 31)
+
+// vsll: shift left, wrapping.
+vsll : [32] -> [32] -> [32]
+vsll x s = x << (s && 31)
+
+// vwmul: signed widening multiply.
+vwmul : [32] -> [32] -> [64]
+vwmul a b = sext a * sext b
+
+// vnclip.wx: clip(roundoff_signed(vs2, rs1[log2(2*SEW)-1:0])).
+vnclip : [2] -> [64] -> [32] -> [32]
+vnclip mode v s = clip32 (roundoff mode v (zext (s && 63)))
+
+// Rounding right shift by e (0 <= e <= 31) that rounds ties away from zero:
+// add -1 to negative values when e > 0, then shift with vxrm = rnu.
+//   vsra.vi t, x, 31   ; t = -1 if x < 0 else 0
+//   (t is used only when e > 0)
+//   vsadd.vv x, x, t
+//   vssra.vx x, x, e   ; vxrm = rnu
+roundShiftAway : [32] -> [32] -> [32]
+roundShiftAway x e = vssra rnu (vsadd x t) e
+  where t = if e == 0 then 0 else vsra x 31
+
+// TFLM double-rounding requantization as an RVV sequence (vxrm = rnu):
+//   vsll.vx  x, x, left     ; left  = max(shift, 0)
+//   vsmul.vx x, x, M
+//   roundShiftAway x, right ; right = max(-shift, 0)
+requantDouble : [32] -> [32] -> [32] -> [32]
+requantDouble x m shift = roundShiftAway (vsmul rnu (vsll x left) m) right
+  where
+    left = if shift >$ 0 then shift else 0
+    right = if shift >$ 0 then 0 else (0 - shift)
+
+// TFLM single-rounding requantization as an RVV sequence (vxrm = rnu):
+//   vwmul.vx  w, x, M
+//   vnclip.wx y, w, 31 - shift
+requantSingle : [32] -> [32] -> [32] -> [32]
+requantSingle x m shift = vnclip rnu (vwmul x m) (31 - shift)

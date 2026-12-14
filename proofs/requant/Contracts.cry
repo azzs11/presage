@@ -1,0 +1,21 @@
+// Input contracts of the TFLite Micro requantization functions, as stated
+// by the DCHECKs and comments in tensorflow/lite/micro/kernels/internal/.
+module Contracts where
+
+import Rvv
+
+// Shift range accepted by MultiplyByQuantizedMultiplier.
+shiftOk : [32] -> Bit
+shiftOk s = s >=$ (-31) /\ s <=$ 30
+
+// Double rounding computes x * (1 << left) in int32: it must not overflow.
+leftShiftFits : [32] -> [32] -> Bit
+leftShiftFits x s = (sext x : [64]) << left == sext (x << left)
+  where left = if s >$ 0 then s else 0
+
+// Single rounding DCHECKs that the 64-bit result fits in int32.
+singleFits : [32] -> [32] -> [32] -> Bit
+singleFits x m s = r == sext (drop r : [32])
+  where
+    ts = (31 - sext s) : [64]
+    r = (vwmul x m + (1 << (ts - 1))) >>$ ts

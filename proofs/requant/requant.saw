@@ -1,0 +1,175 @@
+// TFLite Micro int8 requantization versus RVV 1.0 fixed-point instructions.
+// The left-hand side of every proof is TFLite Micro's own code, compiled by
+// clang from the pinned sources (scripts/fetch-tflm.sh, proofs/requant/run.sh).
+import "Rvv.cry";
+import "Contracts.cry";
+import "Pext.cry";
+import "Xrq.cry";
+
+double <- llvm_load_module "../../build/proofs/tflm_double.bc";
+single <- llvm_load_module "../../build/proofs/tflm_single.bc";
+
+let solver = z3;
+
+// L1: SaturatingRoundingDoublingHighMul == vsmul with vxrm = rnu.
+let srdhm_spec = do {
+  a <- llvm_fresh_var "a" (llvm_int 32);
+  b <- llvm_fresh_var "b" (llvm_int 32);
+  llvm_execute_func [llvm_term a, llvm_term b];
+  llvm_return (llvm_term {{ vsmul rnu a b }});
+};
+llvm_verify double "tflm_srdhm" [] false srdhm_spec solver;
+print "L1 proved: SaturatingRoundingDoublingHighMul == vsmul (rnu)";
+
+// L2: RoundingDivideByPOT == vsra/vsadd/vssra fixup, for 0 <= exponent <= 31.
+let rdbpot_spec = do {
+  x <- llvm_fresh_var "x" (llvm_int 32);
+  e <- llvm_fresh_var "e" (llvm_int 32);
+  llvm_precond {{ e <= 31 }};
+  llvm_execute_func [llvm_term x, llvm_term e];
+  llvm_return (llvm_term {{ roundShiftAway x e }});
+};
+llvm_verify double "tflm_rdbpot" [] false rdbpot_spec solver;
+print "L2 proved: RoundingDivideByPOT == roundShiftAway";
+
+// L3: double-rounding MultiplyByQuantizedMultiplier == RVV sequence.
+let mbqm_double_spec = do {
+  x <- llvm_fresh_var "x" (llvm_int 32);
+  m <- llvm_fresh_var "m" (llvm_int 32);
+  s <- llvm_fresh_var "s" (llvm_int 32);
+  llvm_precond {{ shiftOk s /\ leftShiftFits x s }};
+  llvm_execute_func [llvm_term x, llvm_term m, llvm_term s];
+  llvm_return (llvm_term {{ requantDouble x m s }});
+};
+llvm_verify double "tflm_mbqm" [] false mbqm_double_spec solver;
+print "L3 proved: MultiplyByQuantizedMultiplier (double rounding) == requantDouble";
+
+// L4: single-rounding MultiplyByQuantizedMultiplier == vwmul + vnclip (rnu).
+let mbqm_single_spec = do {
+  x <- llvm_fresh_var "x" (llvm_int 32);
+  m <- llvm_fresh_var "m" (llvm_int 32);
+  s <- llvm_fresh_var "s" (llvm_int 32);
+  llvm_precond {{ shiftOk s /\ singleFits x m s }};
+  llvm_execute_func [llvm_term x, llvm_term m, llvm_term s];
+  llvm_return (llvm_term {{ requantSingle x m s }});
+};
+llvm_verify single "tflm_mbqm" [] false mbqm_single_spec solver;
+print "L4 proved: MultiplyByQuantizedMultiplier (single rounding) == requantSingle";
+
+// Negative results. Each is a satisfiable disagreement between RVV models;
+// by L1-L4 every witness is also a disagreement with TFLite Micro.
+print "N1: vsmul with other vxrm modes vs rnu (witness = disagreement with TFLM):";
+sat_print solver {{ \a b -> vsmul rne a b != vsmul rnu a b }};
+sat_print solver {{ \a b -> vsmul rdn a b != vsmul rnu a b }};
+sat_print solver {{ \a b -> vsmul rod a b != vsmul rnu a b }};
+print "N2: plain vssra vs RoundingDivideByPOT, each vxrm mode:";
+sat_print solver {{ \x e -> e <= 31 /\ vssra rnu x e != roundShiftAway x e }};
+sat_print solver {{ \x e -> e <= 31 /\ vssra rne x e != roundShiftAway x e }};
+sat_print solver {{ \x e -> e <= 31 /\ vssra rdn x e != roundShiftAway x e }};
+sat_print solver {{ \x e -> e <= 31 /\ vssra rod x e != roundShiftAway x e }};
+print "N3: the fixup without the e > 0 guard:";
+sat_print solver {{ \x e -> e <= 31 /\ vssra rnu (vsadd x (vsra x 31)) e != roundShiftAway x e }};
+print "N4: double vs single rounding within both contracts:";
+sat_print solver {{ \x m s -> shiftOk s /\ leftShiftFits x s /\ singleFits x m s /\ m >=$ 0
+                        /\ requantDouble x m s != requantSingle x m s }};
+
+// ---------------------------------------------------------------------------
+// P extension (draft v0.6). Not executable on any reference simulator, so the
+// P models are first tied to the Spike-checked RVV models (C1-C5), then
+// proved against TFLite Micro directly (P1-P4).
+print "C1-C5: P models agree with the RVV models:";
+prove_print solver {{ \a b -> mulqr a b == vsmul rnu a b }};
+prove_print solver {{ \a b -> sadd a b == vsadd a b }};
+prove_print solver {{ \a b -> wmul a b == vwmul a b }};
+prove_print solver {{ \v s -> nclipr v s == vnclip rnu v s }};
+prove_print solver {{ \x e -> e <= 31 ==> sshar x (0 - e) == vssra rnu x e }};
+
+let p_srdhm_spec = do {
+  a <- llvm_fresh_var "a" (llvm_int 32);
+  b <- llvm_fresh_var "b" (llvm_int 32);
+  llvm_execute_func [llvm_term a, llvm_term b];
+  llvm_return (llvm_term {{ mulqr a b }});
+};
+llvm_verify double "tflm_srdhm" [] false p_srdhm_spec solver;
+print "P1 proved: SaturatingRoundingDoublingHighMul == mulqr";
+
+let p_rdbpot_spec = do {
+  x <- llvm_fresh_var "x" (llvm_int 32);
+  e <- llvm_fresh_var "e" (llvm_int 32);
+  llvm_precond {{ e <= 31 }};
+  llvm_execute_func [llvm_term x, llvm_term e];
+  llvm_return (llvm_term {{ pRoundShiftAway x e }});
+};
+llvm_verify double "tflm_rdbpot" [] false p_rdbpot_spec solver;
+print "P2 proved: RoundingDivideByPOT == srai/sadd/sshar";
+
+let p_double_spec = do {
+  x <- llvm_fresh_var "x" (llvm_int 32);
+  m <- llvm_fresh_var "m" (llvm_int 32);
+  s <- llvm_fresh_var "s" (llvm_int 32);
+  llvm_precond {{ shiftOk s /\ leftShiftFits x s }};
+  llvm_execute_func [llvm_term x, llvm_term m, llvm_term s];
+  llvm_return (llvm_term {{ pRequantDouble x m s }});
+};
+llvm_verify double "tflm_mbqm" [] false p_double_spec solver;
+print "P3 proved: MultiplyByQuantizedMultiplier (double rounding) == pRequantDouble";
+
+let p_single_spec = do {
+  x <- llvm_fresh_var "x" (llvm_int 32);
+  m <- llvm_fresh_var "m" (llvm_int 32);
+  s <- llvm_fresh_var "s" (llvm_int 32);
+  llvm_precond {{ shiftOk s /\ singleFits x m s }};
+  llvm_execute_func [llvm_term x, llvm_term m, llvm_term s];
+  llvm_return (llvm_term {{ pRequantSingle x m s }});
+};
+llvm_verify single "tflm_mbqm" [] false p_single_spec solver;
+print "P4 proved: MultiplyByQuantizedMultiplier (single rounding) == wmul + nclipr";
+
+print "N5: plain sshar vs RoundingDivideByPOT:";
+sat_print solver {{ \x e -> e <= 31 /\ sshar x (0 - e) != pRoundShiftAway x e }};
+
+// ---------------------------------------------------------------------------
+// Xrq: presage's own instructions (Xrq.cry is the specification).
+let xrq_fn name spec_term = do {
+  a <- llvm_fresh_var "a" (llvm_int 32);
+  b <- llvm_fresh_var "b" (llvm_int 32);
+  llvm_execute_func [llvm_term a, llvm_term b];
+  llvm_return (llvm_term {{ spec_term a b }});
+};
+llvm_verify double "tflm_srdhm" [] false (xrq_fn "rq.mulh" {{ rqMulh }}) solver;
+print "R1 proved: SaturatingRoundingDoublingHighMul == rq.mulh";
+
+let x_rdbpot_spec = do {
+  x <- llvm_fresh_var "x" (llvm_int 32);
+  e <- llvm_fresh_var "e" (llvm_int 32);
+  llvm_precond {{ e <= 31 }};
+  llvm_execute_func [llvm_term x, llvm_term e];
+  llvm_return (llvm_term {{ rqRshr x e }});
+};
+llvm_verify double "tflm_rdbpot" [] false x_rdbpot_spec solver;
+print "R2 proved: RoundingDivideByPOT == rq.rshr";
+
+let x_double_spec = do {
+  x <- llvm_fresh_var "x" (llvm_int 32);
+  m <- llvm_fresh_var "m" (llvm_int 32);
+  s <- llvm_fresh_var "s" (llvm_int 32);
+  llvm_precond {{ shiftOk s /\ leftShiftFits x s }};
+  llvm_execute_func [llvm_term x, llvm_term m, llvm_term s];
+  llvm_return (llvm_term {{ xrqDouble x m s }});
+};
+llvm_verify double "tflm_mbqm" [] false x_double_spec solver;
+print "R3 proved: MultiplyByQuantizedMultiplier (double rounding) == sll, rq.mulh, rq.rshr";
+
+let x_single_spec = do {
+  x <- llvm_fresh_var "x" (llvm_int 32);
+  m <- llvm_fresh_var "m" (llvm_int 32);
+  s <- llvm_fresh_var "s" (llvm_int 32);
+  llvm_precond {{ shiftOk s /\ singleFits x m s }};
+  llvm_execute_func [llvm_term x, llvm_term m, llvm_term s];
+  llvm_return (llvm_term {{ xrqSingle x m s }});
+};
+llvm_verify single "tflm_mbqm" [] false x_single_spec solver;
+print "R4 proved: MultiplyByQuantizedMultiplier (single rounding) == csrw rqshift, rq.mulsr";
+
+prove_print solver {{ \v -> shiftOk (rqShiftEff v) }};
+print "R5 proved: rq.mulsr always uses a shift TFLite Micro accepts";

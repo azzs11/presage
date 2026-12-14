@@ -63,3 +63,41 @@ jobs:
       - run: echo "$HOME/oss-cad-suite/bin" >> "$GITHUB_PATH"
       - name: riscv-formal
         run: scripts/formal.sh ${{ matrix.core }} "$(nproc)"
+
+  requant-proofs:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: sbt
+      - uses: sbt/setup-sbt@v1
+      - name: Install toolchain
+        run: sudo apt-get update && sudo apt-get install -y clang yosys gcc-riscv64-unknown-elf device-tree-compiler
+      - name: Cache Spike
+        id: spike-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/spike
+          key: spike-${{ runner.os }}-${{ hashFiles('scripts/install-spike.sh') }}
+      - name: Build Spike
+        if: steps.spike-cache.outputs.cache-hit != 'true'
+        run: SPIKE_SRC=$RUNNER_TEMP/riscv-isa-sim scripts/install-spike.sh ~/spike
+      - name: Cache SAW
+        id: saw-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/saw
+          key: saw-1.6-ubuntu-24.04
+      - name: Install SAW
+        if: steps.saw-cache.outputs.cache-hit != 'true'
+        run: |
+          curl -sSLf -o /tmp/saw.tgz https://github.com/GaloisInc/saw-script/releases/download/v1.6/saw-1.6-ubuntu-24.04-X64-with-solvers.tar.gz
+          mkdir -p ~/saw && tar xzf /tmp/saw.tgz -C ~/saw --strip-components=1
+      - run: |
+          echo "$HOME/spike/bin" >> "$GITHUB_PATH"
+          echo "$HOME/saw/bin" >> "$GITHUB_PATH"
+      - name: Prove requantization sequences
+        run: proofs/requant/run.sh

@@ -1,0 +1,70 @@
+// Xrq: presage's custom requantization instructions (custom-0 opcode).
+// This file is the single specification. TFLite Micro, the Spike
+// extension, the riscv-formal instruction models and the RTL are each
+// proved or checked against it.
+module Xrq where
+
+min32 = 0x80000000 : [32]
+max32 = 0x7fffffff : [32]
+
+clipTo32 : [64] -> [32]
+clipTo32 v =
+  if v >$ sext max32 then max32
+  else if v <$ sext min32 then min32
+  else drop v
+
+// rq.mulh rd, rs1, rs2 (funct3 000)
+// round((rs1 * rs2) / 2^31), ties toward +inf; the one overflowing input
+// pair saturates.
+rqMulh : [32] -> [32] -> [32]
+rqMulh a b =
+  if a == min32 /\ b == min32 then max32
+  else drop ((sext a * sext b + 2 ^^ 30 : [64]) >>$ 31)
+
+// rq.rshr rd, rs1, rs2 (funct3 001)
+// round(rs1 / 2^e), e = rs2[4:0], ties away from zero.
+rqRshr : [32] -> [32] -> [32]
+rqRshr x s =
+  if e == 0 then x
+  else (x >>$ e) + (if up then 1 else 0)
+  where
+    e = s && 31
+    rem = x && ((1 << e) - 1)
+    half = 1 << (e - 1)
+    up = rem > half \/ (rem == half /\ x >=$ 0)
+
+// CSR rqshift (0x7c0): a plain 32-bit read/write register. rq.mulsr
+// clamps the value it reads to -31..30, the shift range TFLite Micro
+// accepts.
+rqShiftEff : [32] -> [32]
+rqShiftEff v =
+  if v <$ (-31) then (-31)
+  else if v >$ 30 then 30
+  else v
+
+// rq.mulsr rd, rs1, rs2 (funct3 010), reads rqshift
+// round((rs1 * rs2) / 2^(31 - shift)), ties toward +inf, clipped to int32,
+// with shift = rqShiftEff rqshift.
+rqMulsr : [32] -> [32] -> [32] -> [32]
+rqMulsr a b rqshift = clipTo32 ((sext a * sext b + (1 << (ts - 1))) >>$ ts)
+  where ts = (31 - sext (rqShiftEff rqshift)) : [64]
+
+// rq.clip rd, rs1, rs2 (funct3 011)
+// min(max(rs1, lo), hi), lo = sext(rs2[15:0]), hi = sext(rs2[31:16]).
+rqClip : [32] -> [32] -> [32]
+rqClip x b = if y >$ hi then hi else y
+  where
+    lo = sext (drop`{16} b) : [32]
+    hi = sext (take`{16} b) : [32]
+    y = if x <$ lo then lo else x
+
+// TFLite Micro double rounding: sll, rq.mulh, rq.rshr.
+xrqDouble : [32] -> [32] -> [32] -> [32]
+xrqDouble x m shift = rqRshr (rqMulh (x << left) m) right
+  where
+    left = if shift >$ 0 then shift else 0
+    right = if shift >$ 0 then 0 else (0 - shift)
+
+// TFLite Micro single rounding: csrw rqshift, then rq.mulsr.
+xrqSingle : [32] -> [32] -> [32] -> [32]
+xrqSingle x m shift = rqMulsr x m shift

@@ -1,0 +1,87 @@
+// Each implementation of Xrq == Xrq.cry, the specification:
+//   S1-S4  the C semantics the Spike extension runs (spike-xrq/xrq.h)
+//   H1-H4  the Chisel datapath XrqUnit, through Yosys
+// Every operand value and every rqshift value.
+enable_experimental;
+import "Xrq.cry";
+
+let solver = z3;
+
+spike <- llvm_load_module "../../build/proofs/spike_xrq.bc";
+
+let binary name spec = do {
+  a <- llvm_fresh_var "a" (llvm_int 32);
+  b <- llvm_fresh_var "b" (llvm_int 32);
+  llvm_execute_func [llvm_term a, llvm_term b];
+  llvm_return (llvm_term {{ spec a b }});
+};
+let mulsr_spec = do {
+  a <- llvm_fresh_var "a" (llvm_int 32);
+  b <- llvm_fresh_var "b" (llvm_int 32);
+  s <- llvm_fresh_var "s" (llvm_int 32);
+  llvm_execute_func [llvm_term a, llvm_term b, llvm_term s];
+  llvm_return (llvm_term {{ rqMulsr a b s }});
+};
+
+llvm_verify spike "spike_rq_mulh" [] false (binary "rq.mulh" {{ rqMulh }}) solver;
+print "S1 proved: Spike rq.mulh == Xrq.cry";
+llvm_verify spike "spike_rq_rshr" [] false (binary "rq.rshr" {{ rqRshr }}) solver;
+print "S2 proved: Spike rq.rshr == Xrq.cry";
+llvm_verify spike "spike_rq_mulsr" [] false mulsr_spec solver;
+print "S3 proved: Spike rq.mulsr == Xrq.cry";
+llvm_verify spike "spike_rq_clip" [] false (binary "rq.clip" {{ rqClip }}) solver;
+print "S4 proved: Spike rq.clip == Xrq.cry";
+
+rtl <- yosys_import "../../build/proofs/xrq_unit.json";
+let unit = {{ \op a b s -> (rtl.XrqUnit { clock = zero, reset = zero, io_op = op
+                                        , io_a = a, io_b = b, io_rqshift = s }).io_out }};
+
+prove_print solver {{ \a b s -> unit (0 : [3]) a b s == rqMulh a b }};
+print "H1 proved: XrqUnit rq.mulh == Xrq.cry";
+prove_print solver {{ \a b s -> unit (1 : [3]) a b s == rqRshr a b }};
+print "H2 proved: XrqUnit rq.rshr == Xrq.cry";
+prove_print solver {{ \a b s -> unit (2 : [3]) a b s == rqMulsr a b s }};
+print "H3 proved: XrqUnit rq.mulsr == Xrq.cry";
+prove_print solver {{ \a b s -> unit (3 : [3]) a b s == rqClip a b }};
+print "H4 proved: XrqUnit rq.clip == Xrq.cry";
+
+// M1-M4: the riscv-formal instruction models (formal/insns) == Xrq.cry. For
+// every operand value, register number and rqshift value: the model accepts
+// the instruction's encoding and writes the specified result to rd.
+models <- yosys_import "../../build/proofs/insn_models.json";
+
+let encode = {{ \(f3 : [3]) (rd : [5]) (rs1 : [5]) (rs2 : [5]) ->
+                  (0 : [7]) # rs2 # rs1 # f3 # rd # (0b0001011 : [7]) }};
+
+prove_print solver {{ \rd rs1 rs2 a b -> (ok
+  where
+    out = models.rvfi_insn_rq_mulh { rvfi_valid = 1, rvfi_insn = encode 0 rd rs1 rs2
+                                 , rvfi_pc_rdata = zero, rvfi_rs1_rdata = a
+                                 , rvfi_rs2_rdata = b, rvfi_mem_rdata = zero }
+    ok = out.spec_valid == 1 /\ out.spec_trap == 0 /\ out.spec_rd_addr == rd
+         /\ out.spec_rd_wdata == (if rd == 0 then 0 else rqMulh a b)) }};
+print "M1 proved: riscv-formal model rq.mulh == Xrq.cry";
+prove_print solver {{ \rd rs1 rs2 a b -> (ok
+  where
+    out = models.rvfi_insn_rq_rshr { rvfi_valid = 1, rvfi_insn = encode 1 rd rs1 rs2
+                                 , rvfi_pc_rdata = zero, rvfi_rs1_rdata = a
+                                 , rvfi_rs2_rdata = b, rvfi_mem_rdata = zero }
+    ok = out.spec_valid == 1 /\ out.spec_trap == 0 /\ out.spec_rd_addr == rd
+         /\ out.spec_rd_wdata == (if rd == 0 then 0 else rqRshr a b)) }};
+print "M2 proved: riscv-formal model rq.rshr == Xrq.cry";
+prove_print solver {{ \rd rs1 rs2 a b s -> (ok
+  where
+    out = models.rvfi_insn_rq_mulsr { rvfi_valid = 1, rvfi_insn = encode 2 rd rs1 rs2
+                                 , rvfi_pc_rdata = zero, rvfi_rs1_rdata = a
+                                 , rvfi_rs2_rdata = b, rvfi_mem_rdata = zero, rvfi_insn_csr_rdata = s }
+    ok = out.spec_valid == 1 /\ out.spec_trap == 0 /\ out.spec_rd_addr == rd
+         /\ out.spec_rd_wdata == (if rd == 0 then 0 else rqMulsr a b s)) }};
+print "M3 proved: riscv-formal model rq.mulsr == Xrq.cry";
+prove_print solver {{ \rd rs1 rs2 a b -> (ok
+  where
+    out = models.rvfi_insn_rq_clip { rvfi_valid = 1, rvfi_insn = encode 3 rd rs1 rs2
+                                 , rvfi_pc_rdata = zero, rvfi_rs1_rdata = a
+                                 , rvfi_rs2_rdata = b, rvfi_mem_rdata = zero }
+    ok = out.spec_valid == 1 /\ out.spec_trap == 0 /\ out.spec_rd_addr == rd
+         /\ out.spec_rd_wdata == (if rd == 0 then 0 else rqClip a b)) }};
+print "M4 proved: riscv-formal model rq.clip == Xrq.cry";

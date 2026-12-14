@@ -1,0 +1,76 @@
+// RISC-V P extension (draft v0.6, "Developed", 2026-09-29) scalar RV32
+// instructions used for int8 requantization. Transcribed from the
+// Operation pseudocode in P-ext-proposal.adoc of riscv/riscv-p-spec at
+// 99bb02c892291b7c141de850250c7c8a5ecb5f02. vxsat is not modelled.
+// The spec is not ratified; encodings and semantics may change.
+module Pext where
+
+sat32 : [64] -> [32]
+sat32 v =
+  if v <$ 0xFFFFFFFF80000000 then 0x80000000
+  else if v >$ 0x000000007FFFFFFF then 0x7FFFFFFF
+  else drop v
+
+// MULQR (RV32)
+mulqr : [32] -> [32] -> [32]
+mulqr a b =
+  if a == 0x80000000 /\ b == 0x80000000 then 0x7FFFFFFF
+  else drop ((sext a * sext b + 2 ^^ 30 : [64]) >> 31) // [62:31]
+
+// SADD (RV32)
+sadd : [32] -> [32] -> [32]
+sadd a b = sat32 (sext a + sext b)
+
+// SRAI (base ISA)
+srai : [32] -> [5] -> [32]
+srai x k = x >>$ k
+
+// SLL (base ISA), shift amount rs2[4:0]
+sll : [32] -> [32] -> [32]
+sll x s = x << (s && 31)
+
+// SSHAR (RV32): signed shift amount rs2[7:0]; right shifts round
+// (ties up), left shifts saturate.
+sshar : [32] -> [32] -> [32]
+sshar s1 rs2 =
+  if sshamt <$ 0 then take`{32} (y + 1)                     // (y + 1)[32:1]
+  else sat32 shx
+  where
+    shamt = drop`{24} rs2 : [8]
+    sshamt = shamt
+    x = (sext s1 : [64]) # (0 : [1])                       // 65 bits
+    k = drop`{3} (0 - shamt) : [5]                          // (0 - shamt)[4:0]
+    y = if sshamt <=$ (-32) then take`{33} x                // x[64:32]
+        else drop`{32} (x >>$ k) : [33]                     // [32:0]
+    shx = if sshamt >=$ 32 then s1 # (0 : [32])
+          else (sext s1 : [64]) << drop`{3} shamt
+
+// WMUL (RV32): widening signed multiply into a register pair.
+wmul : [32] -> [32] -> [64]
+wmul a b = sext a * sext b
+
+// NCLIPR (RV32): 64-bit source, shift amount rs2[5:0], round ties up,
+// clip to int32.
+nclipr : [64] -> [32] -> [32]
+nclipr s1 rs2 = sat32 roundShx
+  where
+    shamt = drop`{26} rs2 : [6]
+    shx = (s1 # (0 : [1])) >>$ shamt : [65]
+    roundShx = take`{64} (shx + 1)                          // (shx + 1)[64:1]
+
+// RoundingDivideByPOT as a P sequence, 0 <= e <= 31:
+//   srai t, x, 31 ; sadd x, x, t (skipped when e == 0) ; sshar x, x, -e
+pRoundShiftAway : [32] -> [32] -> [32]
+pRoundShiftAway x e = sshar (sadd x t) (0 - e)
+  where t = if e == 0 then 0 else srai x 31
+
+// Double rounding: sll, mulqr, then pRoundShiftAway.
+pRequantDouble : [32] -> [32] -> [32] -> [32]
+pRequantDouble x m shift = pRoundShiftAway (mulqr (sll x left) m) right
+  where
+    left = if shift >$ 0 then shift else 0
+    right = if shift >$ 0 then 0 else (0 - shift)
+
+// Single rounding: wmul, then nclipr by 31 - shift.
+pRequantSingle : [32] -> [32] -> [32] -> [32]
+pRequantSingle x m shift = nclipr (wmul x m) (31 - shift)
