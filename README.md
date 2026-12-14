@@ -1,0 +1,95 @@
+# presage
+
+A small RISC-V (RV32I) core in Chisel, with requantization instructions for
+int8 neural-network inference that are proved to compute exactly what
+TensorFlow Lite Micro computes.
+
+Optimized int8 kernels and accelerators keep drifting from the framework's
+reference arithmetic, usually by one in the last place on rounding ties or
+saturation. Today those mismatches are caught, when they are caught, by test
+vectors. presage instead connects TFLite Micro's own source code to the
+instruction specification and to the hardware with machine-checked proofs,
+using only open tools.
+
+## What is here
+
+- **Two RV32I cores** sharing one decoder and datapath pieces: a single-cycle
+  core and a five-stage pipeline (forwarding, load-use stall, branches
+  resolved in EX, precise machine-mode traps). Both report every retired
+  instruction on RVFI.
+- **Xrq**, four optional instructions in the custom-0 opcode, plus one CSR:
+
+  | Instruction | Result |
+  |---|---|
+  | `rq.mulh rd, rs1, rs2` | round(rs1 · rs2 / 2^31), ties up; MIN · MIN gives MAX |
+  | `rq.rshr rd, rs1, rs2` | round(rs1 / 2^rs2[4:0]), ties away from zero |
+  | `rq.mulsr rd, rs1, rs2` | round(rs1 · rs2 / 2^(31 − s)), clipped to int32; s = CSR `rqshift` (0x7c0) clamped to −31..30 |
+  | `rq.clip rd, rs1, rs2` | min(max(rs1, sext(rs2[15:0])), sext(rs2[31:16])) |
+
+  TFLite Micro's default (double-rounding) requantization is `sll`,
+  `rq.mulh`, `rq.rshr`. Its single-rounding mode is `csrw rqshift` once per
+  channel, then `rq.mulsr`.
+- **Proofs for standard instruction sets.** For RVV 1.0 and the draft P
+  extension (v0.6) the proofs show which sequences equal TFLite Micro.
+  Neither has a rounding shift that rounds ties away from zero, as TFLite
+  Micro does, and the proofs give the exact sequence that fixes this.
+
+## Verification
+
+| What | How |
+|---|---|
+| Both cores implement RV32I, and with Xrq, RV32I + Xrq | riscv-formal: per-instruction, register, PC, uniqueness, causality, illegal-instruction and CSR checks (`scripts/formal.sh`); for the Xrq multiplies, the riscv-formal ALTOPS method, with the multiply arithmetic proved by SAW |
+| Both cores match the reference simulator | riscv-tests and project programs on both cores and Spike; random programs compared with Spike retirement by retirement, with functional coverage |
+| TFLite Micro = RVV, P v0.6 and Xrq sequences | SAW proofs on TFLite Micro's unmodified code compiled by clang, for every input in its contract (`proofs/requant`) |
+| Spike's Xrq extension, the Chisel Xrq datapath and the riscv-formal Xrq models = the Xrq specification | SAW proofs against one Cryptol specification, `proofs/requant/Xrq.cry` |
+| Instruction models = Spike | every RVV model run against Spike on edge cases and random operands |
+| The Xrq cores match Spike with the extension | Xrq programs and random programs mixing Xrq into RV32I, retirement by retirement (`XrqSpec`) |
+
+See `proofs/requant/README.md` for the lemmas, the counterexamples the
+solver finds (for example where plain `vssra` misses TFLite Micro's
+rounding), and the trust base.
+
+## Layout
+
+| Path | Contents |
+|---|---|
+| `src/main/scala/presage/core` | cores, decoder, CSRs, Xrq datapath, SoC |
+| `src/test/scala/presage` | unit tests, program and differential tests, coverage |
+| `programs` | self-checking assembly test programs |
+| `formal` | riscv-formal wrapper, configuration, Xrq instruction models, patch |
+| `proofs/requant` | Cryptol models and SAW proofs |
+| `spike-xrq` | Spike extension for Xrq |
+| `scripts` | pinned tool and test-suite builds, formal runner, trace recording |
+| `web` | pipeline view (static page) |
+
+## Running
+
+Requirements: JDK 17, sbt, Verilator, a RISC-V GCC, Spike (built by
+`scripts/install-spike.sh`), the OSS CAD Suite for riscv-formal, and SAW 1.6
+for the proofs.
+
+```
+sbt test                         # unit, program, differential and Xrq tests
+scripts/formal.sh pipelined      # riscv-formal on a core (also single, *-xrq)
+proofs/requant/run.sh            # the requantization proofs
+```
+
+`DIFF_SEEDS` and `XRQ_SEEDS` (`first:count`) choose the random programs.
+
+## Status
+
+Done: both cores and their verification, the requantization proofs, Xrq
+in both cores, in Spike and as riscv-formal models (both Xrq cores pass
+riscv-formal), and the pipeline view below.
+
+Next: a benchmark of cycles per inference of a small quantized model on
+RV32I, RV32IM and Xrq, with a hardware-cost estimate.
+
+## Pipeline view
+
+`web/` is a static page showing test programs going through the pipeline
+cycle by cycle: a pipeline diagram with logic-analyser lanes for stalls,
+redirects and forwarding. Its traces are recorded from the simulated core
+and checked against RVFI (`scripts/web-traces.sh`). See `web/README.md`.
+
+Simulation only; there is no FPGA target.
