@@ -33,7 +33,7 @@ class DifferentialSpec extends AnyFreeSpec with ChiselSim {
     val programs = seeds.map { s =>
       val elf = build(s)
       val e = Elf.load(elf)
-      (s, elf, e, Toolchain.spikeCommits(elf, e.symbols("tohost"), Base, xrq = false))
+      (s, elf, e, Toolchain.spikeCommits(elf, e.symbols("tohost"), Base, CoreConfig()))
     }
     val failures = Seq.newBuilder[String]
     val coverage = new Coverage

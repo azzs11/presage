@@ -1,6 +1,7 @@
 package presage.sim
 
 import scala.util.Random
+import presage.core.CoreConfig
 
 /** Random RV32I + Zicsr test programs that always terminate.
   *
@@ -10,18 +11,20 @@ import scala.util.Random
   *   - A trap handler resumes at the next instruction, so illegal instructions, ecall, ebreak and
   *     misaligned accesses can appear anywhere. The handler uses t6 only.
   *   - s0 and t6 are never destinations of generated instructions.
-  *   - With `xrq`, a fifth of the instructions are Xrq instructions, rqshift accesses, or constants
+  *   - With Xrq, a fifth of the instructions are Xrq instructions, rqshift accesses, or constants
   *     at their edges: rounding ties, the most negative value, and shifts outside -31..30.
+  *   - With M, a fifth are M instructions or their edge operands: zero, -1 and the most negative
+  *     value.
   */
 object RandomProgram {
   private[sim] val Reserved = Set(8, 31) // s0, t6
   private[sim] val Free = (0 until 32).filterNot(Reserved)
 
-  def apply(seed: Long, length: Int = 300, xrq: Boolean = false): String =
-    new Gen(new Random(seed), length, xrq).program
+  def apply(seed: Long, length: Int = 300, cfg: CoreConfig = CoreConfig()): String =
+    new Gen(new Random(seed), length, cfg).program
 }
 
-private class Gen(r: Random, n: Int, xrq: Boolean) {
+private class Gen(r: Random, n: Int, cfg: CoreConfig) {
   import RandomProgram._
 
   private val out = new StringBuilder
@@ -94,8 +97,25 @@ private class Gen(r: Random, n: Int, xrq: Boolean) {
     case _ => rq(r.nextInt(4), rd(), rs(), rs())
   }
 
-  private def instruction(i: Int): Unit =
-    if (xrq && r.nextInt(5) == 0) xrqInstruction() else rv32i(i)
+  private val mOps = presage.core.M.all.map(_.name)
+
+  private def mInstruction(): Unit = r.nextInt(8) match {
+    case 0 | 1 => emit(f"li ${x(rd())}, 0x${pick(Seq(0L, 0xffffffffL, 0x80000000L, 1L))}%x")
+    case 2 => // MIN / -1 and MIN % -1
+      val a = rd()
+      emit(s"li ${x(a)}, 0x80000000")
+      val b = rd()
+      emit(s"li ${x(b)}, -1")
+      emit(s"${pick(Seq("div", "rem"))} ${x(rd())}, ${x(a)}, ${x(b)}")
+    case _ => emit(s"${pick(mOps)} ${x(rd())}, ${x(rs())}, ${x(rs())}")
+  }
+
+  private def instruction(i: Int): Unit = {
+    val extensions = Seq(cfg.m -> (() => mInstruction()), cfg.xrq -> (() => xrqInstruction()))
+      .collect { case (true, f) => f }
+    if (extensions.nonEmpty && r.nextInt(5) < extensions.size) pick(extensions)()
+    else rv32i(i)
+  }
 
   private def rv32i(i: Int): Unit = r.nextInt(100) match {
     case k if k < 25 => emit(s"${pick(rOps)} ${x(rd())}, ${x(rs())}, ${x(rs())}")

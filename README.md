@@ -43,7 +43,7 @@ using only open tools.
 | TFLite Micro = RVV, P v0.6 and Xrq sequences | SAW proofs on TFLite Micro's unmodified code compiled by clang, for every input in its contract (`proofs/requant`) |
 | Spike's Xrq extension, the Chisel Xrq datapath and the riscv-formal Xrq models = the Xrq specification | SAW proofs against one Cryptol specification, `proofs/requant/Xrq.cry` |
 | Instruction models = Spike | every RVV model run against Spike on edge cases and random operands |
-| The Xrq cores match Spike with the extension | Xrq programs and random programs mixing Xrq into RV32I, retirement by retirement (`XrqSpec`) |
+| The M, Xrq and M+Xrq cores match Spike with the same extensions | riscv-tests rv32um, Xrq programs, and random programs mixing the extensions into RV32I, retirement by retirement (`ExtensionSpec`) |
 
 See `proofs/requant/README.md` for the lemmas, the counterexamples the
 solver finds (for example where plain `vssra` misses TFLite Micro's
@@ -74,7 +74,7 @@ scripts/formal.sh pipelined      # riscv-formal on a core (also single, *-xrq)
 proofs/requant/run.sh            # the requantization proofs
 ```
 
-`DIFF_SEEDS` and `XRQ_SEEDS` (`first:count`) choose the random programs.
+`DIFF_SEEDS` and `EXT_SEEDS` (`first:count`) choose the random programs.
 
 ## Status
 

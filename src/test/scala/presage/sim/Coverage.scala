@@ -13,11 +13,13 @@ import presage.core.{CoreConfig, CsrAddr, Fields}
   * saturating operand pair of rq.mulh; rq.mulsr with rqshift outside -31..30 and with a clipped
   * result; rq.clip at each bound and inside; and rq.mulsr right after a write to rqshift (the
   * pipeline's CSR stall).
+  *
+  * With M, also: M results as producers; division and remainder by zero; and the overflowing MIN /
+  * -1.
   */
-final class Coverage(xrq: Boolean = false) {
+final class Coverage(cfg: CoreConfig = CoreConfig()) {
   import Coverage._
   private val hits = mutable.Map.empty[String, Long].withDefaultValue(0L)
-  private val cfg = CoreConfig(xrq = xrq)
 
   def add(trace: Seq[Retire]): Unit = {
     var last = List.empty[(Int, String)] // (rd, producer kind) of the last 3 retirements
@@ -33,7 +35,8 @@ final class Coverage(xrq: Boolean = false) {
           val d = last.indexWhere(_._1 == src)
           if (d >= 0) hits(s"raw:${last(d)._2}:$port:distance-${d + 1}") += 1
         }
-        if (xrq) xrqBins(name, r, lastWroteRqshift).foreach(b => hits(b) += 1)
+        if (cfg.xrq) xrqBins(name, r, lastWroteRqshift).foreach(b => hits(b) += 1)
+        if (cfg.m) mBins(name, r).foreach(b => hits(b) += 1)
       }
       val produced = if (r.rdAddr != 0) (r.rdAddr, producer(name)) else (0, "none")
       last = (produced :: last).take(3)
@@ -42,7 +45,7 @@ final class Coverage(xrq: Boolean = false) {
     }
   }
 
-  val bins: Seq[String] = allBins(xrq)
+  val bins: Seq[String] = allBins(cfg)
   def missing: Seq[String] = bins.filterNot(hits.contains)
   def report: String = bins.map(b => f"${hits(b)}%8d  $b").mkString("\n")
 }
@@ -79,7 +82,22 @@ object Coverage {
     if (Loads(name)) "load"
     else if (name.startsWith("csr")) "csr"
     else if (name.startsWith("rq.")) "xrq"
+    else if (MulDiv(name)) "muldiv"
     else "alu"
+
+  private val MulDiv = presage.core.M.all.map(_.name).toSet
+  private val Divides = Set("div", "divu", "rem", "remu")
+
+  /** Operand-value bins of one retired M instruction. */
+  private def mBins(name: String, r: Retire): Seq[String] =
+    if (!Divides(name)) Nil
+    else
+      Seq(
+        Option.when(r.rs2Rdata == 0)(s"m:$name:by-zero"),
+        Option.when(
+          (name == "div" || name == "rem") && r.rs1Rdata == 0x80000000L && r.rs2Rdata == 0xffffffffL
+        )(s"m:$name:overflow")
+      ).flatten
 
   private def signed(v: Long): Long = v.toInt.toLong
 
@@ -120,8 +138,7 @@ object Coverage {
     }
   }
 
-  def allBins(xrq: Boolean): Seq[String] = {
-    val cfg = CoreConfig(xrq = xrq)
+  def allBins(cfg: CoreConfig): Seq[String] = {
     // ecall and ebreak always trap; they are counted in the trap bins.
     val insns =
       Fields.instructions(cfg).map(_.name).filterNot(Set("ecall", "ebreak")).map(n => s"insn:$n")
@@ -130,14 +147,18 @@ object Coverage {
     val traps =
       Seq("illegal", "ecall", "ebreak", "load-misaligned", "store-misaligned", "jump-misaligned")
         .map(t => s"trap:$t")
-    val producers = Seq("alu", "load", "csr") ++ (if (xrq) Seq("xrq") else Nil)
+    val producers = Seq("alu", "load", "csr") ++ (if (cfg.m) Seq("muldiv") else Nil) ++
+      (if (cfg.xrq) Seq("xrq") else Nil)
     val raw = for {
       p <- producers
       port <- Seq("rs1", "rs2")
       d <- 1 to 3
     } yield s"raw:$p:$port:distance-$d"
+    val mValues =
+      if (!cfg.m) Nil
+      else Divides.toSeq.sorted.map(n => s"m:$n:by-zero") ++ Seq("m:div:overflow", "m:rem:overflow")
     val xrqValues =
-      if (!xrq) Nil
+      if (!cfg.xrq) Nil
       else
         Seq(
           "xrq:mulh:saturate",
@@ -151,8 +172,8 @@ object Coverage {
           "xrq:clip:inside",
           "xrq:clip:empty-range"
         )
-    insns ++ branches ++ traps ++ raw ++ xrqValues
+    insns ++ branches ++ traps ++ raw ++ mValues ++ xrqValues
   }
 
-  val AllBins: Seq[String] = allBins(xrq = false)
+  val AllBins: Seq[String] = allBins(CoreConfig())
 }

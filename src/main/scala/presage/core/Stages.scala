@@ -10,15 +10,23 @@ object CoreParams {
 
 /** Build-time options shared by both cores.
   *
+  * @param m
+  *   the M extension (multiply and divide)
   * @param xrq
   *   the Xrq requantization instructions and the rqshift CSR
   * @param altops
-  *   for riscv-formal only: XrqUnit's multiplier is replaced (see XrqUnit)
+  *   for riscv-formal only: XrqUnit's multiplier and MulDivUnit's results are replaced (see those
+  *   units)
   * @param trace
   *   a port showing every pipeline stage each cycle, for the web view (pipelined core only); off,
   *   it changes nothing in the generated hardware
   */
-final case class CoreConfig(xrq: Boolean = false, altops: Boolean = false, trace: Boolean = false)
+final case class CoreConfig(
+    m: Boolean = false,
+    xrq: Boolean = false,
+    altops: Boolean = false,
+    trace: Boolean = false
+)
 
 /** One pipeline stage's contents in a cycle. */
 class StageSlot extends Bundle {
@@ -231,6 +239,13 @@ class Execute(cfg: CoreConfig = CoreConfig()) extends Module {
     rq.io.b := io.rs2
     rq.io.rqshift := io.rqshift
     when(c(IsXrq))(io.result := rq.io.out)
+  }
+  if (cfg.m) {
+    val md = Module(new MulDivUnit(cfg.altops))
+    md.io.op := io.inst(14, 12)
+    md.io.a := io.rs1
+    md.io.b := io.rs2
+    when(c(IsMulDiv))(io.result := md.io.out)
   }
   io.target := Mux(c(Jalr), Cat(alu.io.out(31, 1), 0.U(1.W)), io.pc + io.imm)
   io.misaligned := taken && io.target(1, 0) =/= 0.U

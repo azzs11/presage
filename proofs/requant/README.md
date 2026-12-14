@@ -103,7 +103,7 @@ Custom-0 opcode, R-type, funct7 0:
 M1–M4 make the riscv-formal checks of the Xrq cores (`scripts/formal.sh
 single-xrq` and `pipelined-xrq`) checks against the same specification. The
 cores' decode, forwarding, stalls and the `rqshift` CSR are also tested
-against Spike with the extension by `XrqSpec`.
+against Spike with the extension by `ExtensionSpec`.
 
 ## Trust base
 

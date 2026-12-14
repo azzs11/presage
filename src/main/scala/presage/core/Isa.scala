@@ -67,7 +67,8 @@ final case class Ctrl(
     mret: Boolean = false,
     rs1: Boolean = false,
     rs2: Boolean = false,
-    xrq: Boolean = false
+    xrq: Boolean = false,
+    mulDiv: Boolean = false
 )
 
 final case class Insn(name: String, pattern: String, ctrl: Ctrl) extends DecodePattern {
@@ -186,6 +187,26 @@ object Rv32i {
   )
 }
 
+/** M: multiply and divide (MulDivUnit). */
+object M {
+  private def m(name: String, f3: String) =
+    Insn(
+      name,
+      "0000001??????????" + f3 + "?????0110011",
+      Ctrl(bSel = BSel.Rs2, regWrite = true, rs1 = true, rs2 = true, mulDiv = true)
+    )
+  val all: Seq[Insn] = Seq(
+    m("mul", "000"),
+    m("mulh", "001"),
+    m("mulhsu", "010"),
+    m("mulhu", "011"),
+    m("div", "100"),
+    m("divu", "101"),
+    m("rem", "110"),
+    m("remu", "111")
+  )
+}
+
 /** Xrq: requantization instructions in the custom-0 opcode (proofs/requant/Xrq.cry). */
 object Xrq {
   val Opcode = "0001011"
@@ -240,6 +261,7 @@ object Fields {
   object UsesRs1 extends BoolField("usesRs1", _.rs1)
   object UsesRs2 extends BoolField("usesRs2", _.rs2)
   object IsXrq extends BoolField("xrq", _.xrq)
+  object IsMulDiv extends BoolField("mulDiv", _.mulDiv)
 
   val all: Seq[DecodeField[Insn, _ <: Data]] = Seq(
     Legal,
@@ -260,11 +282,12 @@ object Fields {
     Mret,
     UsesRs1,
     UsesRs2,
-    IsXrq
+    IsXrq,
+    IsMulDiv
   )
 
   def instructions(cfg: CoreConfig): Seq[Insn] =
-    Rv32i.all ++ (if (cfg.xrq) Xrq.all else Nil)
+    Rv32i.all ++ (if (cfg.m) M.all else Nil) ++ (if (cfg.xrq) Xrq.all else Nil)
 
   /** Decoder for a configuration. Every configuration has the same bundle type as `table`. */
   def tableFor(cfg: CoreConfig): DecodeTable[Insn] = new DecodeTable(instructions(cfg), all)

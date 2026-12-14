@@ -2,6 +2,7 @@ package presage.sim
 
 import java.lang.ProcessBuilder.Redirect
 import java.nio.file.{Files, Path, Paths}
+import presage.core.CoreConfig
 
 /** Assembler and Spike invocations shared by the tests. */
 object Toolchain {
@@ -24,11 +25,14 @@ object Toolchain {
     pb.start().waitFor()
   }
 
-  def assemble(src: Path, elf: Path): Boolean =
+  /** The -march of a configuration. Xrq needs nothing: programs use .insn. */
+  def march(cfg: CoreConfig): String = if (cfg.m) "rv32im_zicsr" else "rv32i_zicsr"
+
+  def assemble(src: Path, elf: Path, cfg: CoreConfig = CoreConfig()): Boolean =
     run(
       Seq(
         s"${cross}gcc",
-        "-march=rv32i_zicsr",
+        s"-march=${march(cfg)}",
         "-mabi=ilp32",
         "-nostdlib",
         "-nostartfiles",
@@ -45,12 +49,13 @@ object Toolchain {
   /** Builds the Xrq Spike extension. */
   def buildSpikeXrq(): Boolean = run(Seq("spike-xrq/build.sh")) == 0
 
-  def spikeArgs(xrq: Boolean): Seq[String] =
-    if (xrq) Seq("--isa=rv32i_zicsr_xrq", s"--extlib=$SpikeXrq") else Seq("--isa=rv32i_zicsr")
+  def spikeArgs(cfg: CoreConfig): Seq[String] =
+    if (cfg.xrq) Seq(s"--isa=${march(cfg)}_xrq", s"--extlib=$SpikeXrq")
+    else Seq(s"--isa=${march(cfg)}")
 
   /** Spike's exit code for a program. */
-  def spikeExit(elf: Path, xrq: Boolean): Int = {
-    val pb = new java.lang.ProcessBuilder((Seq("spike") ++ spikeArgs(xrq) :+ elf.toString): _*)
+  def spikeExit(elf: Path, cfg: CoreConfig): Int = {
+    val pb = new java.lang.ProcessBuilder((Seq("spike") ++ spikeArgs(cfg) :+ elf.toString): _*)
     pb.redirectInput(Redirect.from(new java.io.File("/dev/null")))
     pb.redirectOutput(Redirect.DISCARD).redirectError(Redirect.DISCARD)
     pb.start().waitFor()
@@ -59,9 +64,9 @@ object Toolchain {
   /** Spike's retirements from `base` up to and including the store to tohost. The commit log is
     * kept next to the program.
     */
-  def spikeCommits(elf: Path, tohost: Long, base: Long, xrq: Boolean): Vector[Commit] = {
+  def spikeCommits(elf: Path, tohost: Long, base: Long, cfg: CoreConfig): Vector[Commit] = {
     val log = Paths.get(elf.toString.stripSuffix(".elf") + ".spike.log")
-    val cmd = (Seq("spike") ++ spikeArgs(xrq) ++ Seq("-l", "--log-commits", elf.toString))
+    val cmd = (Seq("spike") ++ spikeArgs(cfg) ++ Seq("-l", "--log-commits", elf.toString))
     val pb = new java.lang.ProcessBuilder(cmd: _*)
     pb.redirectInput(Redirect.from(new java.io.File("/dev/null")))
     pb.redirectError(log.toFile).redirectOutput(Redirect.DISCARD)

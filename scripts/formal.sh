@@ -1,24 +1,27 @@
 #!/usr/bin/env bash
 # Run riscv-formal on one core:
-#   scripts/formal.sh <single|pipelined|single-xrq|pipelined-xrq> [jobs]
-# The -xrq variants build the core with Xrq and add its instruction models
-# (formal/insns) and the rqshift CSR. formal/insn-csr.patch lets an instruction
-# model read one CSR; it is applied to the pinned riscv-formal.
+#   scripts/formal.sh <single|pipelined>[-m][-xrq] [jobs]
+# -m builds the core with the M extension and checks rv32im. -xrq builds it with
+# Xrq and adds its instruction models (formal/insns) and the rqshift CSR;
+# formal/insn-csr.patch, applied to the pinned riscv-formal, lets an instruction
+# model read one CSR. With either, the core is built with altops and checked
+# under RISCV_FORMAL_ALTOPS (see MulDivUnit and XrqUnit).
 # Needs yosys, sby and boolector on PATH (OSS CAD Suite). Prints one line per
 # check and exits non-zero if any check fails.
 set -euo pipefail
 
 FORMAL_COMMIT=c992aa61fdfe0846c5ed90324c596202a1c69b76
-KIND=${1:?usage: formal.sh <single|pipelined|single-xrq|pipelined-xrq> [jobs]}
+KIND=${1:?usage: formal.sh <single|pipelined>[-m][-xrq] [jobs]}
 JOBS=${2:-$(getconf _NPROCESSORS_ONLN)}
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 RF=$ROOT/build/riscv-formal
 
-XRQ=""
-case $KIND in
-  *-xrq) XRQ=xrq; BASE=${KIND%-xrq} ;;
-  *)     BASE=$KIND ;;
-esac
+BASE=${KIND%%-*}
+M=""; XRQ=""
+case $KIND in *-m|*-m-*) M=m ;; esac
+case $KIND in *-xrq) XRQ=xrq ;; esac
+[ "$BASE${M:+-m}${XRQ:+-xrq}" = "$KIND" ] || { echo "unknown core: $KIND" >&2; exit 2; }
+ISA=rv32i${M}${XRQ:+_Xrq}
 case $BASE in
   single)    MODULE=SingleCycleCore ;;
   pipelined) MODULE=PipelinedCore ;;
@@ -32,27 +35,33 @@ git -C "$RF" fetch --quiet origin
 git -C "$RF" checkout --quiet --force "$FORMAL_COMMIT"
 git -C "$RF" apply "$ROOT/formal/insn-csr.patch"
 cp "$ROOT"/formal/insns/insn_*.v "$RF/insns/"
-{ cat "$RF/insns/isa_rv32i.txt"; printf 'rq_mulh\nrq_rshr\nrq_mulsr\nrq_clip\n'; } \
-  > "$RF/insns/isa_rv32i_Xrq.txt"
+for isa in rv32i rv32im; do
+  { cat "$RF/insns/isa_$isa.txt"; printf 'rq_mulh\nrq_rshr\nrq_mulsr\nrq_clip\n'; } \
+    > "$RF/insns/isa_${isa}_Xrq.txt"
+done
 
 CORE=presage_${KIND//-/_}
 DIR=$RF/cores/$CORE
 rm -rf "$DIR"
 mkdir -p "$DIR/rtl"
-# Xrq cores are built with altops (see XrqUnit): the checks then cover everything but the
-# multiplier, whose arithmetic proofs/requant proves.
-ALTOPS=${XRQ:+altops}
-(cd "$ROOT" && sbt -batch "runMain presage.Emit $BASE $DIR/rtl $XRQ $ALTOPS") >/dev/null
+# Cores with M or Xrq are built with altops: the checks then cover everything but the
+# multipliers and divider, whose arithmetic is proved (Xrq, proofs/requant) or tested
+# against Spike (M, ExtensionSpec).
+ALTOPS=""
+if [ -n "$M$XRQ" ]; then ALTOPS=altops; fi
+(cd "$ROOT" && sbt -batch "runMain presage.Emit $BASE $DIR/rtl $M $XRQ $ALTOPS") >/dev/null
 cp "$ROOT/formal/wrapper.sv" "$DIR/"
 
 FILES=$(cd "$DIR/rtl" && ls *.sv | sed "s|^|@basedir@/cores/@core@/rtl/|")
-python3 - "$ROOT/formal/checks.cfg.in" "$DIR/checks.cfg" "$MODULE" "$FILES" "$XRQ" <<'PY'
+python3 - "$ROOT/formal/checks.cfg.in" "$DIR/checks.cfg" "$MODULE" "$FILES" "$ISA" "$XRQ" "$ALTOPS" <<'PY'
 import sys
-src, dst, module, files, xrq = sys.argv[1:]
+src, dst, module, files, isa, xrq, altops = sys.argv[1:]
 text = open(src).read().replace("@CORE@", module).replace("@FILES@", files)
+text = text.replace("isa rv32i\n", f"isa {isa}\n")
+if altops:
+    text = text.replace("[defines]\n", "[defines]\n`define RISCV_FORMAL_ALTOPS\n")
 if xrq:
-    text = text.replace("isa rv32i", "isa rv32i_Xrq")
-    text = text.replace("[defines]\n", "[defines]\n`define PRESAGE_XRQ\n`define RISCV_FORMAL_ALTOPS\n")
+    text = text.replace("[defines]\n", "[defines]\n`define PRESAGE_XRQ\n")
     text += "\n[custom_csrs]\n7c0 m rqshift any\n"
 open(dst, "w").write(text)
 PY

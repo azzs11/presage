@@ -72,7 +72,7 @@ class CsrFile(cfg: CoreConfig = CoreConfig()) extends Module {
   val rqshift = RegInit(0.U(32.W))
 
   val mstatus = Cat(0.U(19.W), "b11".U(2.W), 0.U(3.W), mpie, 0.U(3.W), mie, 0.U(3.W))
-  val misa = "h40000100".U(32.W) // MXL=32, I
+  val misa = (BigInt("40000100", 16) | (if (cfg.m) BigInt(1) << 12 else 0)).U(32.W) // MXL=32, I, M
 
   val readable = Seq(
     CsrAddr.Mstatus -> mstatus,
