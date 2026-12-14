@@ -95,9 +95,15 @@ class SocRunner(dut: Soc, memBytes: Int) {
 
   /** Load the program with the core held in reset, release it, and run until tohost is written.
     * With `trace`, RVFI is sampled every cycle and a few extra cycles are run so that the tohost
-    * store itself retires.
+    * store itself retires. `onCycle` is called every cycle, before the clock edge, with the cycle
+    * number.
     */
-  def run(elf: Elf, maxCycles: Long, trace: Boolean = false): RunResult = {
+  def run(
+      elf: Elf,
+      maxCycles: Long,
+      trace: Boolean = false,
+      onCycle: Long => Unit = _ => ()
+  ): RunResult = {
     val tohost = elf.symbols.getOrElse("tohost", sys.error("program has no tohost symbol"))
     require(elf.entry == Base, f"entry 0x${elf.entry}%08x is not the reset vector")
 
@@ -123,6 +129,7 @@ class SocRunner(dut: Soc, memBytes: Int) {
       if (cycles >= maxCycles) sys.error(s"no tohost write after $maxCycles cycles")
       cycles += 1
       if (trace) sample(cycles).foreach(retired += _)
+      onCycle(cycles)
       val store = dut.io.store
       val stored = store.valid.peekBoolean()
       val saddr = if (stored) u(store.bits.addr) else 0L

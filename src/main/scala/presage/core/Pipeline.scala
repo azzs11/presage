@@ -260,4 +260,30 @@ class PipelinedCore(cfg: CoreConfig = CoreConfig()) extends CoreModule {
   when(memwb.rvfi.valid)(order := order + 1.U)
   io.rvfi := memwb.rvfi
   io.rvfi.order := order
+
+  // ---------------- Trace (CoreConfig.trace) ----------------
+  io.trace.foreach { t =>
+    def slot(s: StageSlot, valid: Bool, pc: UInt, inst: UInt): Unit = {
+      s.valid := valid
+      s.pc := pc
+      s.inst := inst
+    }
+    slot(t.fetch, !reset.asBool, pc, io.imem.data)
+    slot(t.decode, ifid.valid, ifid.pc, ifid.inst)
+    slot(t.execute, idex.valid, idex.pc, idex.inst)
+    slot(t.memory, exmem.valid, exmem.pc, exmem.inst)
+    slot(t.writeback, memwb.rvfi.valid, memwb.rvfi.pcRdata, memwb.rvfi.insn)
+    t.stall := stall
+    t.exRedirect := exRedirect
+    t.memRedirect := memRedirect
+    t.trap := trap
+    def source(addr: UInt, used: Bool): UInt =
+      Mux(
+        !idex.valid || !used || addr === 0.U,
+        0.U,
+        Mux(memFwdOk && memRd === addr, 1.U, Mux(memwb.wen && memwb.rd === addr, 2.U, 0.U))
+      )
+    t.fwdRs1 := source(exRs1Addr, idex.ctrl(UsesRs1))
+    t.fwdRs2 := source(exRs2Addr, idex.ctrl(UsesRs2))
+  }
 }

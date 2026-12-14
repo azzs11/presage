@@ -6,6 +6,7 @@ import presage.core.Fields._
 
 /** Single-cycle RV32I core with machine-mode traps. Needs combinational-read memory. */
 class SingleCycleCore(cfg: CoreConfig = CoreConfig()) extends CoreModule {
+  require(!cfg.trace, "only the pipelined core has a trace port")
   val io = IO(new CoreIO(cfg))
 
   val fetch = Module(new Fetch)

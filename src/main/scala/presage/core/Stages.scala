@@ -14,8 +14,36 @@ object CoreParams {
   *   the Xrq requantization instructions and the rqshift CSR
   * @param altops
   *   for riscv-formal only: XrqUnit's multiplier is replaced (see XrqUnit)
+  * @param trace
+  *   a port showing every pipeline stage each cycle, for the web view (pipelined core only); off,
+  *   it changes nothing in the generated hardware
   */
-final case class CoreConfig(xrq: Boolean = false, altops: Boolean = false)
+final case class CoreConfig(xrq: Boolean = false, altops: Boolean = false, trace: Boolean = false)
+
+/** One pipeline stage's contents in a cycle. */
+class StageSlot extends Bundle {
+  val valid = Bool()
+  val pc = UInt(32.W)
+  val inst = UInt(32.W)
+}
+
+/** The pipelined core's state in one cycle, for tracing. `fetch` holds the instruction word that
+  * arrives this cycle; a redirect squashes fetch and decode (exRedirect) or also execute
+  * (memRedirect, a trap or mret). Forwarding sources: 0 register file, 1 EX/MEM, 2 MEM/WB.
+  */
+class PipeTrace extends Bundle {
+  val fetch = new StageSlot
+  val decode = new StageSlot
+  val execute = new StageSlot
+  val memory = new StageSlot
+  val writeback = new StageSlot
+  val stall = Bool()
+  val exRedirect = Bool()
+  val memRedirect = Bool()
+  val trap = Bool()
+  val fwdRs1 = UInt(2.W)
+  val fwdRs2 = UInt(2.W)
+}
 
 class InstPort extends Bundle {
   val addr = Output(UInt(32.W))
@@ -72,6 +100,7 @@ class CoreIO(cfg: CoreConfig = CoreConfig()) extends Bundle {
   val imem = new InstPort
   val dmem = new DataPort
   val rvfi = Output(new Rvfi(cfg.xrq))
+  val trace = Option.when(cfg.trace)(Output(new PipeTrace))
 }
 
 abstract class CoreModule extends Module {

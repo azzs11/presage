@@ -11,3 +11,4 @@ test_run_dir/
 .idea/
 .vscode/
 .DS_Store
+web/traces/

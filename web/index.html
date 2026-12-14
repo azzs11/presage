@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>presage · pipeline view</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <h1>presage</h1>
+      <p>Cycle-by-cycle view of the five-stage RV32I pipeline running real programs.
+        Every cycle shown was recorded from the simulated core.</p>
+    </div>
+    <div class="controls">
+      <label>Program
+        <select id="program" aria-label="Program"></select>
+      </label>
+      <label class="file">Open trace…
+        <input id="file" type="file" accept=".json,application/json">
+      </label>
+      <label class="check"><input id="hideSquashed" type="checkbox"> Hide squashed</label>
+      <div class="zoom" role="group" aria-label="Zoom">
+        <button id="zoomOut" title="Zoom out (-)">−</button>
+        <button id="zoomIn" title="Zoom in (+)">+</button>
+      </div>
+    </div>
+  </header>
+
+  <section id="stats" aria-label="Summary"></section>
+
+  <main>
+    <div class="diagram">
+      <div id="scroller" tabindex="0" aria-label="Pipeline diagram: instructions by cycle">
+        <canvas id="pipe"></canvas>
+        <div id="spacer"></div>
+      </div>
+      <canvas id="lanes" aria-label="Control signals by cycle"></canvas>
+    </div>
+    <aside id="detail" aria-live="polite"></aside>
+  </main>
+
+  <footer>
+    <div class="legend">
+      <span><i class="sw stage"></i>in stage</span>
+      <span><i class="sw wb"></i>retired (WB)</span>
+      <span><i class="sw hold"></i>held by a stall</span>
+      <span><i class="sw squash"></i>squashed by a redirect</span>
+      <span><i class="sw fwd"></i>operand forwarded into EX</span>
+    </div>
+    <p id="source"></p>
+    <p class="keys">Click a cycle for details · ← → step · + − zoom</p>
+  </footer>
+
+  <script src="app.js"></script>
+</body>
+</html>

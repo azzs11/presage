@@ -1,0 +1,201 @@
+:root {
+  --peach: #F4BAA3;
+  --cream: #F4F0E2;
+  --light: #A6C8E2;
+  --mid: #619DC6;
+  --ink: #1f2d3a;
+  --muted: #5b6a78;
+  --line: #ddd5bf;
+  --panel: #fbf9f2;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  height: 100%;
+  background: var(--cream);
+  color: var(--ink);
+  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+body {
+  display: grid;
+  grid-template-rows: auto auto 1fr auto;
+  min-height: 100vh;
+}
+
+header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 32px;
+  align-items: flex-end;
+  justify-content: space-between;
+  padding: 18px 24px 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.brand h1 {
+  margin: 0;
+  font-size: 22px;
+  letter-spacing: 0.02em;
+}
+
+.brand h1::after {
+  content: "";
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-left: 8px;
+  border-radius: 2px;
+  background: var(--mid);
+  box-shadow: 12px 0 0 var(--light), 24px 0 0 var(--peach);
+}
+
+.brand p {
+  margin: 4px 0 0;
+  color: var(--muted);
+  max-width: 60ch;
+}
+
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  align-items: center;
+}
+
+.controls label { display: flex; gap: 6px; align-items: center; }
+
+select, button, .file {
+  font: inherit;
+  color: var(--ink);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 4px 10px;
+  cursor: pointer;
+}
+
+select:focus-visible, button:focus-visible, .file:focus-within, #scroller:focus-visible {
+  outline: 2px solid var(--mid);
+  outline-offset: 2px;
+}
+
+.file input { display: none; }
+
+.zoom { display: flex; gap: 4px; }
+.zoom button { width: 32px; padding: 4px 0; }
+
+#stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 12px 24px;
+}
+
+.stat {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 6px 12px;
+  min-width: 92px;
+}
+
+.stat b { display: block; font-size: 18px; font-variant-numeric: tabular-nums; }
+.stat span { color: var(--muted); font-size: 12px; }
+
+main {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 300px;
+  gap: 16px;
+  padding: 0 24px;
+  min-height: 0;
+}
+
+.diagram {
+  display: grid;
+  grid-template-rows: minmax(260px, 1fr) auto;
+  min-height: 0;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+#scroller {
+  position: relative;
+  overflow: auto;
+  min-height: 0;
+}
+
+#pipe {
+  position: sticky;
+  top: 0;
+  left: 0;
+  display: block;
+}
+
+#spacer { position: absolute; top: 0; left: 0; pointer-events: none; }
+
+#lanes {
+  display: block;
+  width: 100%;
+  border-top: 1px solid var(--line);
+}
+
+aside {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 14px 16px;
+  overflow: auto;
+}
+
+aside h2 { margin: 0 0 8px; font-size: 15px; }
+aside table { width: 100%; border-collapse: collapse; font-size: 13px; }
+aside td { padding: 4px 0; vertical-align: top; border-bottom: 1px solid var(--line); }
+aside td:first-child { width: 42px; color: var(--muted); font-weight: 600; }
+aside code { font-family: var(--mono); font-size: 12px; }
+aside .pc { color: var(--muted); }
+aside .tags { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 0; }
+aside .tag { border-radius: 4px; padding: 1px 8px; font-size: 12px; background: var(--light); }
+aside .tag.warn { background: var(--peach); }
+aside .empty { color: var(--muted); }
+
+footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 24px;
+  align-items: center;
+  padding: 12px 24px 18px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+footer p { margin: 0; }
+
+.legend { display: flex; flex-wrap: wrap; gap: 14px; }
+.legend span { display: flex; align-items: center; gap: 6px; }
+
+.sw {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+  border: 1px solid rgba(31, 45, 58, 0.25);
+}
+
+.sw.stage { background: var(--light); }
+.sw.wb { background: var(--mid); }
+.sw.hold { background: var(--peach); }
+.sw.squash { background: repeating-linear-gradient(45deg, var(--peach) 0 3px, transparent 3px 6px); }
+.sw.fwd { background: var(--light); box-shadow: inset 0 -4px 0 var(--mid); }
+
+#source { font-family: var(--mono); }
+
+@media (max-width: 900px) {
+  main { grid-template-columns: 1fr; }
+  aside { max-height: 320px; }
+}
