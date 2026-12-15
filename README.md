@@ -59,6 +59,7 @@ rounding), and the trust base.
 | `formal` | riscv-formal wrapper, configuration, Xrq instruction models, patch |
 | `proofs/requant` | Cryptol models and SAW proofs |
 | `spike-xrq` | Spike extension for Xrq |
+| `bench` | benchmark: model export, kernels, cost proxy, report |
 | `scripts` | pinned tool and test-suite builds, formal runner, trace recording |
 | `web` | pipeline view (static page) |
 
@@ -72,6 +73,7 @@ for the proofs.
 sbt test                         # unit, program, differential and Xrq tests
 scripts/formal.sh pipelined      # riscv-formal on a core (also single, *-xrq)
 proofs/requant/run.sh            # the requantization proofs
+bench/run.sh                     # benchmark (also needs uv, clang, yosys)
 ```
 
 `DIFF_SEEDS` and `EXT_SEEDS` (`first:count`) choose the random programs.
@@ -80,10 +82,15 @@ proofs/requant/run.sh            # the requantization proofs
 
 Done: both cores and their verification, the requantization proofs, Xrq
 in both cores, in Spike and as riscv-formal models (both Xrq cores pass
-riscv-formal), and the pipeline view below.
+riscv-formal), the M extension, the pipeline view below, and a benchmark.
 
-Next: a benchmark of cycles per inference of a small quantized model on
-RV32I, RV32IM and Xrq, with a hardware-cost estimate.
+## Benchmark
+
+`bench/run.sh` trains a small int8 MLP (8x8 digits), runs TFLite Micro's
+fully-connected kernel and an Xrq kernel on both cores for RV32I, RV32IM and
+each with Xrq, in both rounding modes, and fails if any output byte differs
+from TFLite Micro's reference. It records cycles per inference and a Yosys
+cost proxy. [RESULTS.md](RESULTS.md) holds the tables from tag `bench-v1`.
 
 ## Pipeline view
 
