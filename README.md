@@ -4,12 +4,18 @@ A small RISC-V (RV32I) core in Chisel, with requantization instructions for
 int8 neural-network inference that are proved to compute exactly what
 TensorFlow Lite Micro computes.
 
-Optimized int8 kernels and accelerators keep drifting from the framework's
-reference arithmetic, usually by one in the last place on rounding ties or
-saturation. Today those mismatches are caught, when they are caught, by test
-vectors. presage instead connects TFLite Micro's own source code to the
-instruction specification and to the hardware with machine-checked proofs,
-using only open tools.
+Optimized int8 kernels and accelerators have a habit of drifting from the
+framework's reference arithmetic, usually by one in the last place, usually
+on a rounding tie or a saturation edge, and usually discovered by someone
+else. The standard defence is test vectors, which catch the cases somebody
+thought of. presage takes the more stubborn route: it connects TFLite
+Micro's own source code to the instruction specification and on to the
+hardware with machine-checked proofs, using only open tools. When a proof
+fails, the solver hands back the exact input that breaks it, which turns out
+to be the more useful half.
+
+The long version, with what it found in other people's code and how it
+compares with related work, is [docs/WRITEUP.md](docs/WRITEUP.md).
 
 ## What is here
 
@@ -46,8 +52,7 @@ using only open tools.
 | muRISCV-NN and NMSIS RVV requantization = TFLite Micro, or a counterexample | SAW proofs on the libraries' unmodified headers through a one-lane intrinsics shim; counterexamples replayed on Spike (`proofs/libs`) |
 | The M, Xrq and M+Xrq cores match Spike with the same extensions | riscv-tests rv32um, Xrq programs, and random programs mixing the extensions into RV32I, retirement by retirement (`ExtensionSpec`) |
 
-[docs/WRITEUP.md](docs/WRITEUP.md) explains the whole chain, what it
-found, and how it compares with related work. See `proofs/requant/README.md` for the lemmas, the counterexamples the
+See `proofs/requant/README.md` for the lemmas, the counterexamples the
 solver finds (for example where plain `vssra` misses TFLite Micro's
 rounding), and the trust base.
 
@@ -86,9 +91,12 @@ bench/run.sh                     # benchmark (also needs uv, clang, yosys)
 
 Done: both cores and their verification, the requantization proofs, Xrq
 in both cores, in Spike and as riscv-formal models (both Xrq cores pass
-riscv-formal), the M extension, the pipeline view below, a benchmark, and proofs on the
-requantization of two RISC-V NN libraries: NMSIS's is proved equal to
-TFLite Micro; muRISCV-NN's differs for positive shifts (`proofs/libs`).
+riscv-formal), the M extension, the pipeline view below, a benchmark, and
+proofs on the requantization of two RISC-V NN libraries. NMSIS's is proved
+equal to TFLite Micro. muRISCV-NN's differs for positive shifts; that is
+reported as [muriscv-nn#117](https://github.com/tum-ei-eda/muriscv-nn/issues/117),
+with a fix, itself proved, in
+[#119](https://github.com/tum-ei-eda/muriscv-nn/pull/119).
 
 ## Benchmark
 
@@ -97,6 +105,12 @@ fully-connected kernel and an Xrq kernel on both cores for RV32I, RV32IM and
 each with Xrq, in both rounding modes, and fails if any output byte differs
 from TFLite Micro's reference. It records cycles per inference and a Yosys
 cost proxy. [RESULTS.md](RESULTS.md) holds the tables from tag `bench-v1`.
+
+The short version: Xrq makes inference 1.05x–1.09x faster than the same loop
+without it, while the M extension alone is worth 13.7x–16.0x. Requantization
+happens once per output and multiply-accumulates once per weight, so this is
+the expected result, and presage makes no speedup claim. The point of Xrq is
+that its rounding is right, and provably so.
 
 ## Pipeline view
 
