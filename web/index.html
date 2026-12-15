@@ -3,54 +3,93 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>presage · pipeline view</title>
+  <title>presage pipeline view</title>
+  <meta name="claude:search" content="An interactive pipeline diagram of a five-stage RISC-V core running small test programs, cycle by cycle, recorded from simulation. Pick a program, click a cycle to see what each stage holds, and follow stalls, squashed fetches and forwarded operands in logic-analyser lanes below. Looks like a textbook pipeline chart drawn in peach and two blues on cream.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <header>
-    <div class="brand">
-      <h1>presage</h1>
-      <p>Cycle-by-cycle view of the five-stage RV32I pipeline running real programs.
-        Every cycle shown was recorded from the simulated core.</p>
-    </div>
-    <div class="controls">
-      <label>Program
-        <select id="program" aria-label="Program"></select>
-      </label>
-      <label class="file">Open trace…
-        <input id="file" type="file" accept=".json,application/json">
-      </label>
-      <label class="check"><input id="hideSquashed" type="checkbox"> Hide squashed</label>
-      <div class="zoom" role="group" aria-label="Zoom">
-        <button id="zoomOut" title="Zoom out (-)">−</button>
-        <button id="zoomIn" title="Zoom in (+)">+</button>
+  <header class="band top">
+    <div class="wrap head">
+      <div class="title">
+        <h1>A RISC-V pipeline, one cycle at a time</h1>
+        <p>Six small programs going through presage's five-stage core: fetch, decode, execute,
+          memory, write-back. Every square below happened. The traces were recorded from the
+          simulated core and checked against its own retirement log before they got anywhere
+          near this page, so if something looks odd, take it up with the hardware.</p>
       </div>
+      <figure class="stages" aria-hidden="true">
+        <span>IF</span><span>ID</span><span>EX</span><span>MEM</span><span>WB</span>
+      </figure>
     </div>
   </header>
 
-  <section id="stats" aria-label="Summary"></section>
-
-  <main>
-    <div class="diagram">
-      <div id="scroller" tabindex="0" aria-label="Pipeline diagram: instructions by cycle">
-        <canvas id="pipe"></canvas>
-        <div id="spacer"></div>
-      </div>
-      <canvas id="lanes" aria-label="Control signals by cycle"></canvas>
+  <section class="band picker" aria-label="Programs">
+    <div class="wrap">
+      <div id="programs" class="programs" role="radiogroup" aria-label="Program"></div>
     </div>
-    <aside id="detail" aria-live="polite"></aside>
+  </section>
+
+  <main class="band view">
+    <div class="wrap">
+      <div id="stats" class="stats" aria-label="Summary"></div>
+      <div class="board">
+        <div class="diagram">
+          <div class="toolbar">
+            <label class="check"><input id="hideSquashed" type="checkbox"> Hide thrown-away fetches</label>
+            <div class="zoom" role="group" aria-label="Zoom">
+              <button id="zoomOut" type="button" aria-label="Zoom out">−</button>
+              <button id="zoomIn" type="button" aria-label="Zoom in">+</button>
+            </div>
+          </div>
+          <div id="scroller" tabindex="0" aria-label="Pipeline diagram: instructions by cycle">
+            <canvas id="pipe"></canvas>
+            <div id="spacer"></div>
+          </div>
+          <canvas id="lanes" aria-label="Control signals by cycle"></canvas>
+        </div>
+        <aside id="detail" aria-live="polite"></aside>
+      </div>
+    </div>
   </main>
 
-  <footer>
-    <div class="legend">
-      <span><i class="sw stage"></i>in stage</span>
-      <span><i class="sw wb"></i>retired (WB)</span>
-      <span><i class="sw hold"></i>held by a stall</span>
-      <span><i class="sw squash"></i>squashed by a redirect</span>
-      <span><i class="sw fwd"></i>operand forwarded into EX</span>
+  <section class="band read">
+    <div class="wrap cols">
+      <div>
+        <h2>How to read it</h2>
+        <p>One row per fetched instruction, one column per clock cycle. An instruction
+          moves one stage to the right each cycle unless something stops it, and the
+          interesting part is everything that stops it.</p>
+        <ul class="legend">
+          <li><i class="sw stage"></i>In a stage, minding its own business.</li>
+          <li><i class="sw wb"></i>Write-back: the instruction retires and its result is final.</li>
+          <li><i class="sw hold"></i>Held by a stall: the next instruction wants a load or CSR value that isn&rsquo;t ready yet.</li>
+          <li><i class="sw squash"></i>Thrown away: fetched on the wrong side of a taken branch, jump or trap.</li>
+          <li><i class="sw fwd"></i>An operand forwarded into EX straight from a later stage, saving a stall.</li>
+        </ul>
+      </div>
+      <div>
+        <h2>The lanes underneath</h2>
+        <p>The strip below the diagram is the same run as a logic analyser would show it:
+          the clock, the stall signal, redirects from EX (branches and jumps) and from MEM
+          (traps and <code>mret</code>), which forwarding path feeds each source register,
+          and a pulse for every retirement.</p>
+        <p class="keys">Click any cycle for the full picture. <kbd>←</kbd> <kbd>→</kbd> step through
+          cycles, <kbd>+</kbd> <kbd>−</kbd> zoom. The address bar keeps the program and cycle, so a
+          link to the exact moment something went wrong is one copy away.</p>
+      </div>
     </div>
-    <p id="source"></p>
-    <p class="keys">Click a cycle for details · ← → step · + − zoom</p>
+  </section>
+
+  <footer class="band foot">
+    <div class="wrap">
+      <p id="source"></p>
+      <p>Part of <a href="https://github.com/azzs11/presage">presage</a>, a small RISC-V core
+        whose requantization instructions are proved to agree with TensorFlow Lite Micro.
+        <label class="file">Open a trace file<input id="file" type="file" accept=".json,application/json"></label></p>
+    </div>
   </footer>
 
   <script src="app.js"></script>

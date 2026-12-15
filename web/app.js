@@ -1,22 +1,32 @@
-// presage pipeline view. Reads traces written by the simulator (see web/README.md for the
-// format) and draws a pipeline diagram (instructions by cycle) above logic-analyser lanes.
+// presage pipeline view. Reads traces written by the simulator (format in web/README.md) and
+// draws a pipeline diagram, instructions by cycle, above logic-analyser lanes.
 "use strict";
 
-const COLORS = {
-  peach: "#F4BAA3",
-  cream: "#F4F0E2",
-  light: "#A6C8E2",
-  mid: "#619DC6",
-  ink: "#1f2d3a",
-  muted: "#5b6a78",
-  line: "#ddd5bf",
-  panel: "#fbf9f2",
+// Canvas colours come from the stylesheet, so the drawing follows the light and dark themes.
+const COLORS = {};
+function readColors() {
+  const probe = document.body;
+  for (const k of ["peach", "light", "mid", "ink", "muted", "line", "panel", "zebra", "sel", "warn", "cell-ink"]) {
+    probe.style.color = `var(--${k})`;
+    COLORS[k === "cell-ink" ? "cellInk" : k] = getComputedStyle(probe).color;
+  }
+  probe.style.color = "";
+}
+
+// One line per program, from the comment at the top of each test file in programs/.
+const ABOUT = {
+  alu: "Arithmetic, shifts, compares, lui and auipc. The calm one: not a single stall.",
+  branch: "Branches, jal, jalr and two small loops. Mostly a study in fetching the wrong thing.",
+  hazards: "Forwarding from every stage, load-use and CSR-use stalls, squashes. Everything the pipeline finds inconvenient, in one file.",
+  mem: "Loads and stores of every width, sign and zero extension, byte lanes.",
+  trap: "ecall, ebreak, illegal instructions and misaligned accesses. Things go wrong here on purpose, and the handler tidies up.",
+  xrq: "The four Xrq requantization instructions at their rounding edges, and the hazards around them.",
 };
 const STAGES = ["IF", "ID", "EX", "MEM", "WB"];
 const SHORT = ["F", "D", "E", "M", "W"];
 const FLAG = { stall: 1, exRedirect: 2, memRedirect: 4, trap: 8 };
 const FWD = ["", "EX/MEM", "MEM/WB"];
-const LABEL_W = 250;
+let LABEL_W = 250;
 const HEADER_H = 26;
 const ROW_H = 20;
 const ZOOMS = [10, 14, 18, 24, 30, 38, 48];
@@ -30,6 +40,7 @@ const state = {
   visible: [], // rows shown (squashed ones may be hidden)
   zoom: 3,
   selected: null, // selected cycle index
+  name: null, // program shown, from traces/index.json
 };
 
 // ---------------------------------------------------------------- model
@@ -107,13 +118,13 @@ function stats(trace, rows) {
   const cycles = trace.cycles.length;
   return [
     ["cycles", cycles],
-    ["retired", retired],
-    ["CPI", retired ? (cycles / retired).toFixed(2) : "–"],
-    ["stall cycles", stalls],
-    ["branch/jump redirects", flushes],
-    ["trap/mret redirects", traps],
-    ["squashed fetches", squashed],
-    ["forwarded operands", fwds],
+    ["instructions retired", retired],
+    ["cycles per instruction", retired ? (cycles / retired).toFixed(2) : "–"],
+    ["stall cycles", stalls, true],
+    ["taken branches and jumps", flushes, true],
+    ["traps and mret", traps, true],
+    ["fetches thrown away", squashed, true],
+    ["operands forwarded", fwds],
   ];
 }
 
@@ -151,6 +162,7 @@ function setupCanvas(canvas, w, h) {
 
 function layout() {
   if (!state.trace) return;
+  LABEL_W = Math.round(Math.min(250, Math.max(130, scroller.clientWidth * 0.34)));
   const n = state.trace.cycles.length;
   spacer.style.width = LABEL_W + n * cellW() + 16 + "px";
   spacer.style.height = HEADER_H + state.visible.length * ROW_H + 8 + "px";
@@ -189,19 +201,19 @@ function drawPipe() {
 
   // selected cycle band
   if (state.selected !== null) {
-    ctx.fillStyle = "rgba(97,157,198,0.14)";
+    ctx.fillStyle = COLORS.sel;
     ctx.fillRect(cycleX(state.selected), 0, w, H);
   }
 
   // cells
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  ctx.font = `600 ${Math.min(11, w * 0.42)}px system-ui, sans-serif`;
+  ctx.font = `600 ${Math.min(11, w * 0.42)}px "JetBrains Mono", ui-monospace, monospace`;
   for (let k = firstRow; k <= lastRow; k++) {
     const r = state.visible[k];
     const y = rowY(k);
     if (k % 2) {
-      ctx.fillStyle = "rgba(221,213,191,0.25)";
+      ctx.fillStyle = COLORS.zebra;
       ctx.fillRect(LABEL_W, y, W, ROW_H);
     }
     for (const cell of r.cells) {
@@ -218,7 +230,7 @@ function drawPipe() {
         ctx.fillRect(x + 2, y + ROW_H - 6, w - 4, 3);
       }
       if (w >= 18) {
-        ctx.fillStyle = cell.stage === 4 && !cell.held ? "#ffffff" : COLORS.ink;
+        ctx.fillStyle = cell.stage === 4 && !cell.held && !squashed ? "#ffffff" : COLORS.cellInk;
         ctx.fillText(w >= 30 ? STAGES[cell.stage] : SHORT[cell.stage], x + w / 2, y + ROW_H / 2);
       }
     }
@@ -228,21 +240,22 @@ function drawPipe() {
   ctx.fillStyle = COLORS.panel;
   ctx.fillRect(0, 0, LABEL_W, H);
   ctx.textAlign = "left";
-  ctx.font = "12px ui-monospace, SFMono-Regular, Menlo, monospace";
+  ctx.font = '12px "JetBrains Mono", ui-monospace, monospace';
   for (let k = firstRow; k <= lastRow; k++) {
     const r = state.visible[k];
     const y = rowY(k) + ROW_H / 2;
     ctx.fillStyle = COLORS.muted;
-    ctx.fillText(hex(r.pc).slice(4), 10, y);
+    const tx = LABEL_W >= 200 ? 54 : 10;
+    if (tx > 10) ctx.fillText(hex(r.pc).slice(4), 10, y);
     ctx.fillStyle = r.squashedAt !== null ? COLORS.muted : COLORS.ink;
-    ctx.fillText(clip(ctx, asm(r.pc), LABEL_W - 60), 50, y);
+    ctx.fillText(clip(ctx, asm(r.pc), LABEL_W - tx - 10), tx, y);
     if (r.squashedAt !== null) {
-      const tw = Math.min(ctx.measureText(asm(r.pc)).width, LABEL_W - 60);
-      ctx.strokeStyle = COLORS.peach;
-      ctx.lineWidth = 2;
+      const tw = Math.min(ctx.measureText(asm(r.pc)).width, LABEL_W - tx - 10);
+      ctx.strokeStyle = COLORS.warn;
+      ctx.lineWidth = 1.5;
       ctx.beginPath();
-      ctx.moveTo(50, y);
-      ctx.lineTo(50 + tw, y);
+      ctx.moveTo(tx, y);
+      ctx.lineTo(tx + tw, y);
       ctx.stroke();
     }
   }
@@ -255,7 +268,7 @@ function drawPipe() {
   ctx.fillRect(0, 0, W, HEADER_H);
   line(ctx, 0, HEADER_H - 0.5, W, HEADER_H - 0.5);
   ctx.fillStyle = COLORS.muted;
-  ctx.font = "11px system-ui, sans-serif";
+  ctx.font = '11px "Instrument Sans", system-ui, sans-serif';
   ctx.textAlign = "center";
   const every = w >= 30 ? 1 : w >= 18 ? 2 : 5;
   for (let i = c0; i <= c1; i++) {
@@ -264,8 +277,9 @@ function drawPipe() {
   }
   ctx.textAlign = "left";
   ctx.fillStyle = COLORS.ink;
-  ctx.font = "600 12px system-ui, sans-serif";
-  ctx.fillText("pc     instruction", 10, HEADER_H / 2);
+  ctx.font = '600 12px "Instrument Sans", system-ui, sans-serif';
+  if (LABEL_W >= 200) ctx.fillText("pc", 10, HEADER_H / 2);
+  ctx.fillText("instruction", LABEL_W >= 200 ? 54 : 10, HEADER_H / 2);
 }
 
 const LANES = [
@@ -289,7 +303,7 @@ function drawLanes() {
   const [c0, c1] = visibleCycles(W);
 
   if (state.selected !== null) {
-    ctx.fillStyle = "rgba(97,157,198,0.14)";
+    ctx.fillStyle = COLORS.sel;
     ctx.fillRect(cycleX(state.selected), 0, w, H);
   }
 
@@ -298,7 +312,7 @@ function drawLanes() {
     const hi = top + 4;
     const lo = top + LANE_H - 4;
     ctx.lineWidth = 1.5;
-    ctx.strokeStyle = lane.name === "stall" || lane.name.includes("redirect") ? "#d9876a" : COLORS.mid;
+    ctx.strokeStyle = lane.name === "stall" || lane.name.includes("redirect") ? COLORS.warn : COLORS.mid;
     ctx.beginPath();
     let prevY = null;
     for (let i = c0; i <= c1; i++) {
@@ -338,7 +352,7 @@ function drawLanes() {
     ctx.stroke();
     if (lane.kind === "bus" && w >= 38) {
       ctx.fillStyle = COLORS.ink;
-      ctx.font = "9px system-ui, sans-serif";
+      ctx.font = '10px "Instrument Sans", system-ui, sans-serif';
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       for (let i = c0; i <= c1; i++) {
@@ -351,7 +365,7 @@ function drawLanes() {
   ctx.fillStyle = COLORS.panel;
   ctx.fillRect(0, 0, LABEL_W, H);
   ctx.fillStyle = COLORS.ink;
-  ctx.font = "12px system-ui, sans-serif";
+  ctx.font = '12px "Instrument Sans", system-ui, sans-serif';
   ctx.textAlign = "left";
   ctx.textBaseline = "middle";
   LANES.forEach((lane, k) => ctx.fillText(lane.name, 10, 4 + k * LANE_H + LANE_H / 2));
@@ -403,29 +417,29 @@ function escape(s) {
 function showDetail() {
   const el = $("detail");
   if (state.selected === null) {
-    el.innerHTML = '<h2>Cycle</h2><p class="empty">Click a cycle to see each stage.</p>';
+    el.innerHTML = '<h2>Pick a cycle</h2><p class="sub">Any cycle. Click the diagram or the lanes, or press → to start at the beginning.</p>';
     return;
   }
   const i = state.selected;
   const c = state.trace.cycles[i];
   const f = flagsOf(c);
-  let html = `<h2>Cycle ${i + 1} <span class="pc">of ${state.trace.cycles.length}</span></h2><table>`;
+  let html = `<h2>Cycle ${i + 1}</h2><p class="sub">of ${state.trace.cycles.length}</p><table>`;
   STAGES.forEach((name, s) => {
     const pc = c[s];
     html += `<tr><td>${name}</td><td>`;
     html += pc === null
-      ? '<span class="empty">bubble</span>'
+      ? '<span class="bubble">bubble</span>'
       : `<code>${escape(asm(pc))}</code><br><code class="pc">${hex(pc)} · ${word(pc)}</code>`;
     html += "</td></tr>";
   });
-  html += "</table><div class=\"tags\">";
-  if (f.stall) html += '<span class="tag warn">stall: ID waits, EX gets a bubble</span>';
-  if (f.exRedirect) html += '<span class="tag warn">taken branch/jump: IF, ID squashed</span>';
-  if (f.memRedirect) html += `<span class="tag warn">${f.trap ? "trap" : "mret"}: IF, ID, EX squashed</span>`;
-  if (f.fwd1) html += `<span class="tag">rs1 forwarded from ${FWD[f.fwd1]}</span>`;
-  if (f.fwd2) html += `<span class="tag">rs2 forwarded from ${FWD[f.fwd2]}</span>`;
-  if (c.length > 6) html += `<span class="tag">WB writes x${c[6]} = 0x${hex(c[7])}</span>`;
-  html += "</div>";
+  html += '</table><ul class="notes">';
+  if (f.stall) html += '<li class="warn">Stall: ID waits for an operand, EX gets a bubble.</li>';
+  if (f.exRedirect) html += '<li class="warn">Taken branch or jump: IF and ID are thrown away.</li>';
+  if (f.memRedirect) html += `<li class="warn">${f.trap ? "Trap" : "mret"}: IF, ID and EX are thrown away.</li>`;
+  if (f.fwd1) html += `<li>rs1 forwarded from ${FWD[f.fwd1]}.</li>`;
+  if (f.fwd2) html += `<li>rs2 forwarded from ${FWD[f.fwd2]}.</li>`;
+  if (c.length > 6) html += `<li>WB writes x${c[6]} = 0x${hex(c[7])}.</li>`;
+  html += "</ul>";
   el.innerHTML = html;
 }
 
@@ -444,6 +458,7 @@ function select(i) {
   }
   draw();
   showDetail();
+  writeHash();
 }
 
 // ---------------------------------------------------------------- loading
@@ -459,12 +474,12 @@ function load(trace, label) {
   scroller.scrollLeft = 0;
   scroller.scrollTop = 0;
   $("stats").innerHTML = stats(trace, state.rows)
-    .map(([k, v]) => `<div class="stat"><b>${v}</b><span>${k}</span></div>`)
+    .map(([k, v, hot]) => `<div class="stat${hot && v > 0 ? " hot" : ""}"><b>${v}</b><span>${k}</span></div>`)
     .join("");
   const src = trace.source || {};
   $("source").textContent =
     `${label}: ${trace.core} core${trace.xrq ? " with Xrq" : ""}` +
-    (src.commit ? ` · recorded at commit ${src.commit}${src.dirty ? " (uncommitted changes)" : ""}` : "");
+    (src.commit ? `, recorded at commit ${src.commit}${src.dirty ? " with uncommitted changes" : ""}` : "");
   const broken = state.rows.filter((r) => r.broken).length;
   if (broken) console.warn(`${broken} instructions entered mid-pipeline; the trace may be cut`);
   layout();
@@ -486,31 +501,59 @@ function error(msg) {
   $("stats").innerHTML = `<div class="stat"><b>No trace</b><span>${escape(msg)}</span></div>`;
 }
 
+// The address keeps the program and the selected cycle as #program or #program-cycle.
+function readHash() {
+  const m = /^#([a-z0-9]+)(?:-(\d+))?$/.exec(location.hash);
+  return m ? { name: m[1], cycle: m[2] ? Number(m[2]) : null } : {};
+}
+
+function writeHash() {
+  if (!state.name) return;
+  const h = "#" + state.name + (state.selected !== null ? "-" + (state.selected + 1) : "");
+  if (location.hash !== h) history.replaceState(null, "", h);
+}
+
+let index = [];
+
+function renderPrograms() {
+  $("programs").innerHTML = index
+    .map((t) => {
+      const name = t.file.replace(/\.json$/, "");
+      const cycles = (/(\d+) cycles/.exec(t.title) || [])[1];
+      return `<button type="button" class="prog" role="radio" id="prog-${escape(name)}" data-name="${escape(name)}"` +
+        ` aria-checked="${name === state.name}"><b>${escape(name)}${cycles ? `<small>${cycles} cycles</small>` : ""}</b>` +
+        `<span>${escape(ABOUT[name] || t.title)}</span></button>`;
+    })
+    .join("");
+}
+
+async function show(name, cycle) {
+  const t = index.find((x) => x.file === name + ".json") || index.find((x) => x.file === "hazards.json") || index[0];
+  if (!t) return;
+  state.name = t.file.replace(/\.json$/, "");
+  renderPrograms();
+  load(await fetchJson("traces/" + t.file), state.name);
+  if (cycle >= 1) select(cycle - 1);
+  writeHash();
+}
+
 async function init() {
-  const sel = $("program");
+  readColors();
   try {
-    const index = await fetchJson("traces/index.json");
-    for (const t of index.traces) {
-      const opt = document.createElement("option");
-      opt.value = t.file;
-      opt.textContent = t.title;
-      sel.appendChild(opt);
-    }
-    const want = new URLSearchParams(location.search).get("trace");
-    if (want && index.traces.some((t) => t.file === want)) sel.value = want;
-    if (sel.value) load(await fetchJson("traces/" + sel.value), sel.selectedOptions[0].textContent);
-    const cycle = Number(new URLSearchParams(location.search).get("cycle"));
-    if (state.trace && cycle >= 1) select(cycle - 1);
+    index = (await fetchJson("traces/index.json")).traces;
+    const h = readHash();
+    await show(h.name, h.cycle);
   } catch (e) {
     error("Generate traces with scripts/web-traces.sh, or open a trace file. " + e.message);
   }
-  sel.addEventListener("change", async () => {
-    try {
-      load(await fetchJson("traces/" + sel.value), sel.selectedOptions[0].textContent);
-      history.replaceState(null, "", "?trace=" + encodeURIComponent(sel.value));
-    } catch (e) {
-      error(e.message);
-    }
+  $("programs").addEventListener("click", (ev) => {
+    const b = ev.target.closest(".prog");
+    if (b) show(b.dataset.name).catch((e) => error(e.message));
+  });
+  window.addEventListener("hashchange", () => {
+    const h = readHash();
+    if (h.name && h.name !== state.name) show(h.name, h.cycle).catch((e) => error(e.message));
+    else if (h.cycle && state.trace) select(h.cycle - 1);
   });
 }
 
@@ -519,6 +562,9 @@ $("file").addEventListener("change", async (ev) => {
   if (!file) return;
   try {
     load(JSON.parse(await file.text()), file.name);
+    state.name = null;
+    renderPrograms();
+    history.replaceState(null, "", location.pathname);
   } catch (e) {
     error(e.message);
   }
@@ -539,7 +585,12 @@ function zoom(d) {
 $("zoomIn").addEventListener("click", () => zoom(1));
 $("zoomOut").addEventListener("click", () => zoom(-1));
 scroller.addEventListener("scroll", draw, { passive: true });
-window.addEventListener("resize", draw);
+window.addEventListener("resize", layout);
+// Redraw when the theme changes, from the system or from the page's data-theme attribute.
+const themeWatch = new MutationObserver(() => { readColors(); draw(); });
+themeWatch.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { readColors(); draw(); });
+document.fonts && document.fonts.ready.then(draw);
 
 function clickCycle(ev, canvas) {
   const rect = canvas.getBoundingClientRect();
@@ -555,7 +606,7 @@ lanes.addEventListener("wheel", (ev) => {
 }, { passive: false });
 
 document.addEventListener("keydown", (ev) => {
-  if (ev.target.tagName === "SELECT" || ev.target.tagName === "INPUT") return;
+  if (ev.target.tagName === "INPUT" || ev.target.closest(".prog")) return;
   if (ev.key === "ArrowRight") select((state.selected ?? -1) + 1);
   else if (ev.key === "ArrowLeft") select((state.selected ?? 1) - 1);
   else if (ev.key === "+" || ev.key === "=") zoom(1);

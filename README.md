@@ -99,9 +99,11 @@ cost proxy. [RESULTS.md](RESULTS.md) holds the tables from tag `bench-v1`.
 
 ## Pipeline view
 
-`web/` is a static page showing test programs going through the pipeline
-cycle by cycle: a pipeline diagram with logic-analyser lanes for stalls,
-redirects and forwarding. Its traces are recorded from the simulated core
-and checked against RVFI (`scripts/web-traces.sh`). See `web/README.md`.
+`web/` is a static page for watching the pipelined core run the test
+programs one cycle at a time: a pipeline diagram on top, logic-analyser lanes
+for stalls, redirects and forwarding underneath, and a panel that explains
+any cycle you click. The traces are recorded from the simulated core and
+checked against its RVFI retirements first (`scripts/web-traces.sh`), so the
+page can't flatter the hardware. See `web/README.md`.
 
 Simulation only; there is no FPGA target.

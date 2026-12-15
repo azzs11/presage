@@ -1,11 +1,15 @@
 # Pipeline view
 
-A static page that shows programs going through the five-stage pipeline cycle
-by cycle: which instruction is in which stage, stalls, redirects (taken
-branches and jumps in EX, traps and `mret` in MEM), operand forwarding into EX,
-and register writes at WB. The top part is a pipeline diagram, one row per
-fetched instruction and one column per cycle. The lanes below it show the
-control signals like a logic analyser.
+A static page for watching presage's five-stage pipeline run real programs,
+one clock cycle at a time. It answers the question every pipeline eventually
+raises, which is "what on earth was it doing in cycle 87?"
+
+The top half is a pipeline diagram: one row per fetched instruction, one
+column per cycle, each square showing which stage the instruction was in.
+Below it, the same run is drawn as logic-analyser lanes: clock, stall,
+redirects from EX and MEM, the forwarding source of each operand, and
+retirements. Click a cycle to see what every stage held, which registers got
+written, and why anything was thrown away.
 
 ## Running it
 
@@ -14,12 +18,26 @@ scripts/web-traces.sh                # record traces into web/traces
 python3 -m http.server -d web 8000   # then open http://localhost:8000
 ```
 
-`scripts/web-traces.sh` runs `TraceSpec`. That test runs every test program on
-the pipelined core built with `CoreConfig(trace = true)`. It checks that each
-trace agrees with the core's RVFI retirements and with how instructions move
-through the pipeline, then writes the traces. Nothing on the page is typed in
-by hand. Each trace records the commit it was made from. A trace file can also
-be opened directly with "Open trace…".
+A plain `file://` open won't work, because the page fetches its traces and
+browsers have opinions about that.
+
+## Where the traces come from
+
+`scripts/web-traces.sh` runs `TraceSpec`, which runs every test program on the
+pipelined core built with `CoreConfig(trace = true)`. Before a trace is
+written, the test checks it against the core's RVFI retirements and against
+the rules for how instructions move through the pipeline. Nothing on the page
+is typed in by hand, and each trace records the commit it came from, so a
+screenshot can always be traced back to the hardware that produced it.
+
+`web/traces` is generated, so it isn't in git. Any trace file in the format
+below can also be opened with "Open a trace file" at the bottom of the page.
+
+## Links
+
+The address keeps the program and the selected cycle: `#hazards` opens the
+hazards program, `#hazards-42` opens it at cycle 42. Handy for pointing
+someone at the exact cycle where things went sideways.
 
 ## Trace format (`presage-pipe-trace/1`)
 
