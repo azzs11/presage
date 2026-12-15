@@ -1,0 +1,212 @@
+# presage: requantization, proved
+
+This is the long version of the README: what presage set out to show, how it
+shows it, what it found along the way, and where it sits next to other
+work. Every number here comes from a script in this repository; the
+benchmark numbers come from tag `bench-v1` ([RESULTS.md](../RESULTS.md)).
+
+## The problem
+
+An int8 neural network spends most of its arithmetic on multiply-accumulates,
+which are easy to get right: integers add the same way everywhere. The
+awkward part comes once per output, when a 32-bit accumulator is scaled back
+down to int8. TensorFlow Lite Micro (TFLM) does this with
+`MultiplyByQuantizedMultiplier`, a fixed-point multiply followed by a
+rounding shift, with saturation at both ends and a specific rule for ties.
+By default it rounds twice: once in `SaturatingRoundingDoublingHighMul`
+(ties up) and once in `RoundingDivideByPOT` (ties away from zero). A build
+flag, `TFLITE_SINGLE_ROUNDING`, switches to a single rounding instead. The
+two modes give different answers for some inputs.
+
+Every optimized kernel library, accelerator and compiler backend has to
+reproduce this exactly, or its outputs drift from the reference by one in
+the last place. The drift is small, and so it tends to be found late, by
+someone comparing outputs and wondering why 9 images disagree. The usual
+defence is test vectors. Test vectors are good at finding the bugs someone
+thought to test for. Rounding ties at a particular shift, a multiplier at
+the top of its range, or an inactive vector lane holding something
+unexpected are exactly the cases nobody thought to test for.
+
+Standard RISC-V does not make this easier. RVV 1.0 has the right multiply
+(`vsmul` under round-to-nearest-up matches `SaturatingRoundingDoublingHighMul`
+for every input), but none of its rounding modes rounds ties away from zero,
+so its rounding shift `vssra` disagrees with `RoundingDivideByPOT`. The
+draft P extension (v0.6) has the same gap in `sshar`. Both can be fixed with
+a short sequence, provided you know the sequence and trust it.
+
+## What presage does
+
+presage is a small RV32I core in Chisel, in single-cycle and five-stage
+pipelined forms, with an optional extension, Xrq, of four requantization
+instructions in the custom-0 opcode:
+
+| Instruction | Result |
+|---|---|
+| `rq.mulh` | round(rs1 · rs2 / 2^31), ties up; MIN · MIN gives MAX |
+| `rq.rshr` | round(rs1 / 2^rs2[4:0]), ties away from zero |
+| `rq.mulsr` | round(rs1 · rs2 / 2^(31 − s)), clipped to int32; s from CSR `rqshift` |
+| `rq.clip` | clamp rs1 to the int16 bounds packed in rs2 |
+
+TFLM's default requantization is `sll`, `rq.mulh`, `rq.rshr`. Single
+rounding is `rq.mulsr` after setting `rqshift` once per channel.
+
+None of that is the interesting part on its own; plenty of cores have grown
+a fused requantize instruction. The interesting part is the chain of proofs
+that ties TFLM's source code to the gates:
+
+1. **TFLM's code equals the instruction specification.** TFLM's own
+   `fixedpoint.h` and `common.cc`, unmodified and compiled by clang from a
+   pinned commit, are symbolically executed by SAW and proved equal, by z3,
+   to Cryptol models of the instructions, for every input TFLM's contract
+   allows. This is done for Xrq, for RVV 1.0 sequences and for P v0.6
+   sequences (`proofs/requant`, lemmas L1–L4, P1–P4, R1–R5).
+2. **The implementations equal the specification.** The Spike extension's C
+   code (S1–S4) and the Chisel datapath after Yosys synthesis (H1–H4) are
+   proved equal to the same Cryptol specification, `Xrq.cry`.
+3. **The cores implement the ISA.** riscv-formal checks both cores, with and
+   without Xrq. Its Xrq instruction models are themselves proved to accept
+   exactly the right encoding and to write `Xrq.cry`'s result (M1–M4), so
+   the riscv-formal run is a check against the same specification rather
+   than against a third, hand-written opinion.
+4. **Simulation agrees.** riscv-tests, project programs and random programs
+   run on both cores and on Spike, compared retirement by retirement,
+   including programs that mix Xrq and M into RV32I.
+
+The RVV instruction models are not taken on faith either: `crosscheck.py`
+runs every one of them against Spike on boundary values, exact ties at every
+shift for both signs, and random operands.
+
+What is trusted: clang's translation to LLVM, SAW's LLVM semantics and
+netlist import, Yosys's reading of the generated SystemVerilog, z3, and the
+Cryptol models as a reading of the RVV and P specifications (the RVV ones
+checked against Spike as above; the P ones only against their RVV
+counterparts, since nothing runs P v0.6).
+
+## What the solver says when it disagrees
+
+A proof that fails comes with a counterexample, which is often more useful
+than the proof. A few the solver produced:
+
+- Plain `vssra` under `rnu` gives 0 for x = −2^29 shifted right by 30
+  (exactly −0.5). TFLM gives −1. No RVV rounding mode gives −1 here.
+- `vsmul` under any rounding mode other than `rnu` misses
+  `SaturatingRoundingDoublingHighMul`.
+- The fix-up sequence for the rounding shift is wrong without its guard for
+  a zero exponent.
+- Double and single rounding disagree on inputs inside both contracts, so
+  "bit-exact with TFLM" means nothing until it names the mode.
+
+## Applying it to real libraries
+
+Proving your own instructions is a closed world. The same machinery was then
+pointed at the RVV requantization code of two open RISC-V NN libraries,
+compiled unmodified against a one-lane stand-in for the RVV intrinsics
+(`proofs/libs`). The functions involved are lane-wise, so one lane stands
+for all; the stand-in's arithmetic intrinsics are themselves proved equal to
+the Spike-checked models.
+
+- **NMSIS-NN**: both helpers are equal to TFLM for every input in its
+  contract.
+- **muRISCV-NN**: all three helpers disagree with TFLM for positive shifts.
+  Two multiply the multiplier rather than the input by 2^shift, which
+  overflows int32 (undefined behaviour in C) for any multiplier TFLite's
+  converter produces; the third never shifts left at all. Each
+  counterexample is replayed on Spike with GCC's real intrinsics and TFLM
+  compiled from source, and the script fails unless Spike disagrees too.
+  Separately, the rounding step's masked add is mask-agnostic, so a core that
+  fills inactive lanes with ones, as RVV allows, rounds some negative values
+  the wrong way. Spike keeps inactive lanes, so that one shows up only in
+  the proof.
+
+These were reported upstream as
+[muriscv-nn#117](https://github.com/tum-ei-eda/muriscv-nn/issues/117), with a
+proposed fix in [#119](https://github.com/tum-ei-eda/muriscv-nn/pull/119).
+The fix is proved equal to TFLM for every input in its contract under both
+readings of mask-agnostic lanes (F1–F3). While building that fix, it turned
+out the library's Spike unit tests in CI were not running at all and
+passing anyway; that is
+[#118](https://github.com/tum-ei-eda/muriscv-nn/issues/118). At the time of
+writing all three are open.
+
+## What it costs, and what it buys
+
+The benchmark runs a 64-32-10 int8 MLP on scikit-learn's 8x8 digits, with
+TFLM's own fully-connected kernel and an Xrq kernel, on both cores, with and
+without the M extension, in both rounding modes. Every run checks every
+output byte against TFLM's reference and fails on any difference.
+
+Against a plain loop doing the same arithmetic on the same ISA, Xrq is
+1.05x–1.09x faster per inference. The M extension, for comparison, makes the
+same loop 13.7x–16.0x faster on its own. This is the expected shape:
+requantization runs once per output, the multiply-accumulates run once per
+weight, and Xrq does nothing for the latter.
+
+On the cost side, Yosys's generic-synthesis cell count, which is a proxy
+and not area, puts Xrq at 1.77x the cells of the single-cycle RV32I core and
+1.60x for the pipelined one. Next to RV32IM, which already has a
+multiplier, Xrq adds 8% (single-cycle) and 9% (pipelined) in cells.
+
+So Xrq is not a speedup story, and presage does not pretend it is. Its
+value is that the rounding is right by construction, and that the proof
+chain can be pointed at someone else's code and return either a proof or a
+concrete counterexample.
+
+One more benchmark observation, recorded rather than explained: on the
+host, TFLM's reference kernel in its default double-rounding mode
+disagrees with the TFLite interpreter on 9 of the 360 test images; in
+single-rounding mode, on none.
+
+## Related work
+
+The question asked before starting was whether this had already been done.
+The search covered requantization proofs, verified instruction selection
+for fixed-point code, custom-instruction verification on RISC-V, and recent
+RISC-V NN accelerators. The closest work, and how presage differs:
+
+| Work | What it does | Difference |
+|---|---|---|
+| tinymind requantizer proof ([PR #247](https://github.com/danmcleran/tinymind/pull/247), Nov 2026) | CBMC proves its requantizer free of undefined behaviour and equal to gemmlowp's two-step definition, written as an int64 model, for every input at every shift −31..31 | The closest in spirit. C only: no instructions, ISA or hardware, and the reference is a re-written model rather than TFLM's code |
+| coralnpu fused requantization ([PR #49](https://github.com/ounuvar/coralnpu/pull/49), Nov 2026) | Adds `vrequant.vv`/`vrqclamp.vx` to an RVV core, SEW=32, matching gemmlowp rounding | Checked by Verilator/cocotb tests against a C reference and co-simulation against Spike and MPACT. Simulation only |
+| Pitchfork ([ASPLOS 2023](https://dspace.mit.edu/handle/1721.1/153625)) | Fixed-point IR for Halide with a `rounding_mul_shr` operation; lifting rules verified with Rosette; targets Arm, x86, Hexagon, with RISC-V discussed | Verifies lifting into its IR; lowering to target instructions is left as future work. No requantization reference, no hardware |
+| BOLT ([arXiv 2609.30651](https://arxiv.org/abs/2609.30651), Sep 2026) | Proves compiler-to-accelerator mappings equivalent for ML accelerators (FlexASR, HLSCNN) with Z3 | Accelerator numerics are uninterpreted functions, so rounding is not modelled |
+| Revolta ([arXiv 2612.14258](https://arxiv.org/abs/2612.14258), Dec 2026) | Verifies 841 GPU and accelerator ML kernels (PTX, AMD, Trainium) against mathematical specifications; found bugs in 111 | Floating-point kernels on GPU ISAs; no int8 requantization, no RISC-V |
+| LACE ([arXiv 2608.02915](https://arxiv.org/abs/2608.02915), Aug 2026) | Adds custom instructions to RISC-V cores and checks them with riscv-formal | Uses riscv-formal for custom instructions, as presage does; no link to a software reference |
+| RVXV, RISC-V Unified Database, CoreDSL | One description of an instruction generates a simulator, tests, docs or HLS | Generation, not proof against a framework's arithmetic |
+
+Rake and Hydride (synthesis-based instruction selection for vector ISAs)
+and the bit-precise verification of quantized networks (for example
+Henzinger et al.) sit nearby but answer different questions: which
+instructions to pick, and what a network does, rather than whether a
+kernel's arithmetic equals the reference.
+
+As far as this search found, presage is the only work that connects an ML
+framework's requantization source code, unmodified, through an instruction
+specification to a pipelined core's RTL with machine-checked proofs, in both
+rounding modes and with free tools. The search was thorough but not
+exhaustive, so that claim is "not found elsewhere", not "first".
+
+## Limits
+
+- Simulation only. There is no FPGA build and no timing; the cost numbers
+  are a cell-count proxy.
+- The proofs cover requantization arithmetic. The rest of a kernel (loops,
+  addressing, accumulation) is checked by running it against TFLM's output,
+  not proved.
+- The P extension results hold for draft v0.6, which may change.
+- The library proofs assume lane-wise functions and the one-lane reading of
+  the intrinsics; both are stated in `proofs/libs`.
+- riscv-formal checks are bounded model checks to the configured depth, as
+  usual for riscv-formal.
+
+## Reproducing it
+
+```
+sbt test
+scripts/formal.sh pipelined-xrq
+proofs/requant/run.sh
+proofs/libs/run.sh
+bench/run.sh
+```
+
+CI runs the tests, the riscv-formal checks and both proof suites on every
+push. Tool versions are pinned in `scripts/`.

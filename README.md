@@ -46,7 +46,8 @@ using only open tools.
 | muRISCV-NN and NMSIS RVV requantization = TFLite Micro, or a counterexample | SAW proofs on the libraries' unmodified headers through a one-lane intrinsics shim; counterexamples replayed on Spike (`proofs/libs`) |
 | The M, Xrq and M+Xrq cores match Spike with the same extensions | riscv-tests rv32um, Xrq programs, and random programs mixing the extensions into RV32I, retirement by retirement (`ExtensionSpec`) |
 
-See `proofs/requant/README.md` for the lemmas, the counterexamples the
+[docs/WRITEUP.md](docs/WRITEUP.md) explains the whole chain, what it
+found, and how it compares with related work. See `proofs/requant/README.md` for the lemmas, the counterexamples the
 solver finds (for example where plain `vssra` misses TFLite Micro's
 rounding), and the trust base.
 
