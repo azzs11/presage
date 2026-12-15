@@ -181,6 +181,23 @@ and not area, puts Xrq at 1.77x the cells of the single-cycle RV32I core and
 1.60x for the pipelined one. Next to RV32IM, which already has a
 multiplier, Xrq adds 8% (single-cycle) and 9% (pipelined) in cells.
 
+Cells are not silicon, so the benchmark also maps every core onto the
+SkyWater sky130 HD library at the typical corner and reads area and ABC's
+longest register-to-register delay. That delay has no wires in it, so it is a
+lower bound on the clock period, not timing signoff. Area tells the same story
+as the cell count: Xrq is 1.83x (single-cycle) and 1.61x (pipelined) the
+RV32I core, and 6% and 8% on top of RV32IM.
+
+Timing tells a worse one. Xrq's multiply, nudge and shift are one
+combinational path, and on a core without a multiplier that path becomes the
+clock: 5.8 ns to 11.6 ns single-cycle, 4.3 ns to 11.5 ns pipelined. Multiply
+cycles by the bound and the Xrq kernel on RV32I takes 1.85x (single-cycle) and
+2.5x (pipelined) as long as the plain loop. On RV32IM the combinational
+divider already sits at about 64 ns, Xrq does not move it, and the cycle gain
+survives as 1.03x–1.08x in wall time. The obvious fixes are a two- or
+three-cycle Xrq, or routing Xrq through the M multiplier; presage builds
+neither, and the numbers above are for the design as it is.
+
 So Xrq is not a speedup story, and presage does not pretend it is. Its
 value is that the rounding is right by construction, and that the proof
 chain can be pointed at someone else's code and return either a proof or a

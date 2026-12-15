@@ -120,13 +120,22 @@ rqcheck, and proofs on the requantization of four NN kernel libraries:
 fully-connected kernel and an Xrq kernel on both cores for RV32I, RV32IM and
 each with Xrq, in both rounding modes, and fails if any output byte differs
 from TFLite Micro's reference. It records cycles per inference and a Yosys
-cost proxy. [RESULTS.md](RESULTS.md) holds the tables from tag `bench-v1`.
+cost proxy, then maps every core onto SkyWater sky130 standard cells for area
+and a critical-path bound. [RESULTS.md](RESULTS.md) holds the tables from tag
+`bench-v2`.
 
 The short version: Xrq makes inference 1.05x–1.09x faster than the same loop
 without it, while the M extension alone is worth 13.7x–16.0x. Requantization
 happens once per output and multiply-accumulates once per weight, so this is
 the expected result, and presage makes no speedup claim. The point of Xrq is
 that its rounding is right, and provably so.
+
+Real cells make it less flattering. On sky130, Xrq adds 6%–8% area to an
+RV32IM core and leaves its clock alone, because the divider already sets the
+path. On plain RV32I it is a combinational 32x32 multiply-and-round in a core
+that had no multiplier: 1.6x–1.8x the area and a 2.0x–2.7x longer path, so an
+inference takes 1.9x–2.5x longer in wall time despite the fewer cycles. The fix
+would be a multi-cycle Xrq or sharing the M multiplier; neither is built.
 
 ## Pipeline view
 
