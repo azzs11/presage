@@ -3,7 +3,7 @@
 This is the long version of the README: what presage set out to show, how it
 shows it, what it found along the way, and where it sits next to other
 work. Every number here comes from a script in this repository; the
-benchmark numbers come from tag `bench-v1` ([RESULTS.md](../RESULTS.md)).
+benchmark numbers come from tag `bench-v2` ([RESULTS.md](../RESULTS.md)).
 
 ## The problem
 
