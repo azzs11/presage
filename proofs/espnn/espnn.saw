@@ -1,0 +1,90 @@
+// ESP-NN's hand-derived ESP32-P4 requantization fast paths against TensorFlow
+// Lite Micro's double rounding. See README.md for the chain and its trust base.
+import "Esp.cry";
+import "../requant/Rvv.cry";
+import "../requant/Contracts.cry";
+let solver = z3;
+let neg n = eval_list {{ [ 0 - i | i <- [0 .. n] ] : [n + 1][32] }};
+let neg1 n = eval_list {{ [ -1 - i | i <- [0 .. n - 1] ] : [n][32] }};
+
+// Convolution (esp_nn_conv_requant_riscv_pie.h): shift -21..-1, |x| < 2^29.
+cm <- llvm_load_module "../../build/proofs/espnn_conv.bc";
+okf <- llvm_extract cm "ok";
+prove_print solver {{ \r c ml k b o -> (okf r c ml k b o != 0) == okS r c ml k b o }};
+print "C0: okS == esp_nn_conv_requant_fast_ok, plus |res| <= bound";
+mul_ov <- llvm_verify cm "mulhsu" [] false (do {
+  a <- llvm_fresh_var "a" (llvm_int 32); b <- llvm_fresh_var "b" (llvm_int 32);
+  llvm_execute_func [llvm_term a, llvm_term b];
+  llvm_return (llvm_term {{ mulhsuS a b }}); }) solver;
+let c1 fn ret = for (neg1 21) (\k -> llvm_verify cm fn [mul_ov] false (do {
+  res <- llvm_fresh_var "res" (llvm_int 32); comb <- llvm_fresh_var "comb" (llvm_int 32);
+  ml <- llvm_fresh_var "mult" (llvm_int 32); b <- llvm_fresh_var "b" (llvm_int 32);
+  off <- llvm_fresh_var "off" (llvm_int 32);
+  llvm_precond {{ okS res comb ml k b off }};
+  llvm_execute_func (map llvm_term [res, comb, ml, k, off]);
+  llvm_return (llvm_term {{ ret res comb ml k off }}); }) (unint_z3 ["mulhsuS"]));
+c1 "quad" {{ \res comb ml k off -> quadA (mulhsuS (2 * (res + comb)) (2 * ml)) k off }};
+c1 "tail" {{ \res comb ml k off -> tailA (mulhsuS (2 * (res + comb)) (2 * ml)) ((2 * (res + comb)) >>$ 31) k off }};
+print "C1: the four-lane loop and the tail loop == quadA, tailA of mulhsu(2x, 2M)";
+for (neg1 21) (\k -> prove_print solver {{ \(P : [64]) off -> (P <$ 2^^60 /\ P >$ -(2^^60) /\ off >=$ -128 /\ off <=$ 127)
+   ==> quadA (drop ((P << 2) >>$ 32)) k off == refP P k + off }});
+for (neg1 21) (\k -> prove_print solver {{ \(P : [64]) sx off -> (P <$ 2^^60 /\ P >$ -(2^^60) /\ off >=$ -128 /\ off <=$ 127
+   /\ (sx == 0 \/ sx == -1) /\ (P <$ 0 ==> sx == -1) /\ (P >$ 0 ==> sx == 0))
+   ==> tailA (drop ((P << 2) >>$ 32)) sx k off == refP P k + off }});
+print "C2: quadA, tailA over 4P == TFLite Micro's double rounding over P, plus out_offset";
+
+// Elementwise mul (esp_nn_mul_s8_riscv_pie.c): shift -20..0, |p| <= 255^2.
+mm <- llvm_load_module "../../build/proofs/espnn_mul.bc";
+mf <- llvm_extract mm "mul_fast";
+mok <- llvm_extract mm "mul_ok";
+for (neg 20) (\k -> prove_print solver {{ \p off ml lo hi o1 o2 ->
+  (mok o1 o2 off ml k lo hi != 0 /\ p <=$ 65025 /\ p >=$ -65025)
+  ==> mf p off ml k lo hi == clampS lo hi (mulA (drop ((sext (4 * p) * sext ml : [64]) >>$ 32)) ((4 * p) >>$ 31) k off) }});
+print "M1: mul_rq_init, mul_rq == mulA over the high word of 4p * mult, clamped";
+for (neg 20) (\k -> prove_print solver {{ \(P : [64]) sx off ->
+  (P <$ 2^^47 /\ P >$ -(2^^47) /\ off >=$ -128 /\ off <=$ 127 /\ (sx == 0 \/ sx == -1)
+   /\ (P <$ 0 ==> sx == -1) /\ (P >$ 0 ==> sx == 0))
+  ==> mulA (drop ((P << 2) >>$ 32)) sx k off == refP P k + off }});
+print "M2: mulA over 4P == TFLite Micro's double rounding over P, plus out_offset";
+for (neg 20) (\k -> prove_print solver {{ \(P : [64]) off ->
+  (P <$ 2^^47 /\ P >$ -(2^^47) /\ off >=$ -128 /\ off <=$ 127)
+  ==> mulT (drop ((P << 2) >>$ 32)) k off == refP P k + off }});
+print "M3: the PIE step, sign taken from t, == the same";
+
+// Elementwise add (esp_nn_add_s8_riscv_pie.c).
+am <- llvm_load_module "../../build/proofs/espnn_add.bc";
+ar <- llvm_extract am "add_rq";
+sp <- llvm_extract am "split_ok";
+prove_print solver {{ \m -> (m >=$ 0 /\ m <$ 0x7fff8000) ==> sp m == 1 }};
+print "A0: add_in_consts gives s16 mh, ml with m = mh 2^16 + ml, for every multiplier the fast path takes";
+for (eval_list {{ [0 .. 31] : [32][32] }}) (\e -> prove_print solver {{ \v ml ->
+  (v <$ 2^^29 /\ v >$ -(2^^29) /\ ml >=$ 0) ==> ar v ml e == requantDouble v ml (0 - e) }});
+print "A1: add_requant == TFLite Micro, |val| < 2^29, mult >= 0, every right shift";
+for (eval_list {{ [14 .. 20] : [7][32] }}) (\l -> for (eval_list {{ [0 .. 20] : [21][32] }}) (\e ->
+  prove_print solver {{ \(P : [64]) -> (P <$ 2^^39 /\ P >$ -(2^^39))
+    ==> addIn (drop (P >>$ (30 - l))) e == refP (P << l) (0 - e) }}));
+print "A2: the input stage over t = floor(v m / 2^R), L 14..20, e 0..20 == TFLite Micro";
+for (neg 20) (\k -> prove_print solver {{ \(P : [64]) off ->
+  (P <$ 2^^60 /\ P >$ -(2^^60) /\ off >=$ -128 /\ off <=$ 127)
+  ==> mulT (drop ((P << 2) >>$ 32)) k off == refP P k + off }});
+print "A3: the output stage, |s| < 2^29, == TFLite Micro";
+
+// The exact path (common_functions.h), split at the product the same way:
+// its nudge follows the signs of the inputs, TFLite Micro's the sign of the
+// product, and relating those directly stalls the solver.
+xm <- llvm_load_module "../../build/proofs/espnn_exact.bc";
+xf <- llvm_extract xm "exact";
+let all_shifts = eval_list {{ [ k - 31 | k <- [0 .. 61] ] : [62][32] }};
+let lft = {{ \(k : [32]) -> if k >$ 0 then k else 0 }};
+let rgt = {{ \(k : [32]) -> if k >$ 0 then 0 else 0 - k }};
+for all_shifts (\k -> prove_print solver {{ \x m -> leftShiftFits x k ==>
+  xf x m k == espDiv (espSrdhm (sext (x << lft k) * sext m) ((x << lft k <$ 0) != (m <$ 0))
+                               (x << lft k == m /\ m == 0x80000000)) (rgt k) }});
+print "X1: esp_nn_multiply_by_quantized_mult == espDiv (espSrdhm P s ovf) over its product";
+for (eval_list {{ [0 .. 31] : [32][32] }}) (\r -> prove_print solver {{ \(P : [64]) s ovf ->
+  (P <=$ 2^^62 /\ P >=$ 2^^31 - 2^^62 /\ (~ovf ==> P <=$ 2^^62 - 2^^31) /\ (P <$ 0 ==> s) /\ (P >$ 0 ==> ~s) /\ (ovf == (P == 2^^62)))
+  ==> espDiv (espSrdhm P s ovf) r == refR P r }});
+print "X2: over any product P, with the range and sign facts P = a m implies, == TFLite Micro's double rounding";
+for all_shifts (\k -> prove_print solver {{ \x m ->
+  requantDouble x m k == refR (sext (x << lft k) * sext m) (rgt k) }});
+print "X3: requantDouble (= TFLite Micro, proofs/requant L3) == refR over the same product";

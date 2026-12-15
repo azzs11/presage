@@ -114,3 +114,7 @@ jobs:
           mkdir -p ~/xpack && tar xzf /tmp/xpack.tgz -C ~/xpack --strip-components=1
       - name: Prove NN library requantization
         run: XPACK=$HOME/xpack proofs/libs/run.sh
+      - name: Prove ESP-NN fast paths
+        run: proofs/espnn/run.sh
+      - name: rqcheck known answers
+        run: tools/rqcheck/test.sh

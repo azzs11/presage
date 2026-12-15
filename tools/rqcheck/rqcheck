@@ -1,0 +1,112 @@
+#!/usr/bin/env bash
+# rqcheck: prove that a requantization function equals TensorFlow Lite
+# Micro's MultiplyByQuantizedMultiplier, or print the inputs where it doesn't.
+# See tools/rqcheck/README.md.
+set -euo pipefail
+
+usage() {
+  cat <<'EOF'
+usage: rqcheck [options] FILE.c
+
+FILE.c defines  int32_t NAME(int32_t x, int32_t multiplier, int32_t shift)
+around the code to check; options:
+
+  --fn NAME            entry point (default rq)
+  --rounding MODE      double (TFLite Micro's default) or single
+                       (TFLITE_SINGLE_ROUNDING); default double
+  --rvv                compile against the one-lane RVV intrinsics shim, once
+                       for each reading of mask-agnostic lanes
+  --solver S           z3, yices or bitwuzla (default z3)
+  --shifts A..B        shifts to check (default -31..30, TFLite Micro's range)
+  -I DIR, -D DEF       passed to clang
+  --keep DIR           keep the work directory here
+EOF
+  exit 2
+}
+
+ROOT=$(cd "$(dirname "$0")/../.." && pwd)
+FN=rq ROUNDING=double RVV=0 SOLVER=z3 LO=-31 HI=30 KEEP= SRC=
+CFLAGS=()
+while [ $# -gt 0 ]; do
+  case $1 in
+    --fn) FN=$2; shift 2 ;;
+    --rounding) ROUNDING=$2; shift 2 ;;
+    --rvv) RVV=1; shift ;;
+    --solver) SOLVER=$2; shift 2 ;;
+    --shifts) LO=${2%..*}; HI=${2#*..}; shift 2 ;;
+    --keep) KEEP=$2; shift 2 ;;
+    -I|-D) CFLAGS+=("$1$2"); shift 2 ;;
+    -I*|-D*) CFLAGS+=("$1"); shift ;;
+    -h|--help) usage ;;
+    -*) echo "rqcheck: unknown option $1" >&2; usage ;;
+    *) [ -z "$SRC" ] || usage; SRC=$1; shift ;;
+  esac
+done
+[ -n "$SRC" ] || usage
+case $ROUNDING in double|single) ;; *) echo "rqcheck: --rounding is double or single" >&2; exit 2 ;; esac
+case $SOLVER in z3|yices|bitwuzla) ;; *) echo "rqcheck: --solver is z3, yices or bitwuzla" >&2; exit 2 ;; esac
+[ "$LO" -ge -31 ] && [ "$HI" -le 30 ] && [ "$LO" -le "$HI" ] ||
+  { echo "rqcheck: shifts must lie in -31..30" >&2; exit 2; }
+for t in clang clang++ saw; do
+  command -v $t >/dev/null || { echo "rqcheck: $t not on PATH" >&2; exit 1; }
+done
+
+if [ -n "$KEEP" ]; then W=$KEEP; mkdir -p "$W"; else W=$(mktemp -d); trap 'rm -rf "$W"' EXIT; fi
+W=$(cd "$W" && pwd)
+
+# The reference: TFLite Micro's own code, unmodified, at the pinned commit.
+"$ROOT/scripts/fetch-tflm.sh" "$ROOT/build/tflm" >&2
+REFDEF=
+[ "$ROUNDING" = single ] && REFDEF=-DTFLITE_SINGLE_ROUNDING=1
+clang++ -std=c++17 -O1 -DNDEBUG $REFDEF -I "$ROOT/build/tflm" -emit-llvm -c \
+  "$ROOT/proofs/requant/tflm.cc" -o "$W/tflm.bc"
+
+VARIANTS=()
+compile() { # label, extra flags...
+  local label=$1; shift
+  clang -std=c11 -O1 -emit-llvm -c ${CFLAGS[@]+"${CFLAGS[@]}"} "$@" "$SRC" -o "$W/$label.bc"
+  VARIANTS+=("$label")
+}
+if [ $RVV = 1 ]; then
+  compile ma-kept -I "$ROOT/proofs/libs/shim" -DSHIM_MA_ONES=0
+  compile ma-ones -I "$ROOT/proofs/libs/shim" -DSHIM_MA_ONES=1
+else
+  compile scalar
+fi
+
+# Contract: shift in range, and the intermediate values TFLite Micro itself
+# requires to fit (Contracts.cry). The second tier adds multiplier >= 0, which
+# is every multiplier TFLite's QuantizeMultiplier produces.
+if [ "$ROUNDING" = double ]; then
+  SPEC=requantDouble PRE='leftShiftFits x k'
+else
+  SPEC=requantSingle PRE='singleFits x m k'
+fi
+{
+  echo "import \"$ROOT/proofs/requant/Rvv.cry\";"
+  echo "import \"$ROOT/proofs/requant/Contracts.cry\";"
+  echo "tflm <- llvm_load_module \"$W/tflm.bc\";"
+  echo "t <- llvm_extract tflm \"tflm_mbqm\";"
+  # The reference spec is proved equal to TFLite Micro's code here, under the
+  # same contract, so a result below is a statement about TFLite Micro.
+  echo "prove_print $SOLVER {{ \\x m s -> shiftOk s /\\ ${PRE//k/s} /\\ (m >=\$ 0) ==> t x m s == $SPEC x m s }};"
+  echo 'print "RQ reference ok";'
+  for v in "${VARIANTS[@]}"; do
+    echo "mod <- llvm_load_module \"$W/$v.bc\";"
+    echo "f <- llvm_extract mod \"$FN\";"
+    for k in $(seq "$LO" "$HI"); do
+      cat <<EOF
+let k = {{ $k : [32] }};
+r <- prove $SOLVER {{ \\x m -> $PRE ==> f x m k == $SPEC x m k }};
+caseProofResult r (\\_ -> print "RQ $v $k all") (\\c -> do {
+  r2 <- prove $SOLVER {{ \\x m -> ($PRE /\\ m >=\$ 0) ==> f x m k == $SPEC x m k }};
+  caseProofResult r2 (\\_ -> do { print "RQ $v $k nonneg"; print {{ (\\(x, m) -> (x, m, f x m k, t x m k)) (c : ([32], [32])) }}; })
+                     (\\c2 -> do { print "RQ $v $k none"; print {{ (\\(x, m) -> (x, m, f x m k, t x m k)) (c2 : ([32], [32])) }}; });
+});
+EOF
+    done
+  done
+} > "$W/rqcheck.saw"
+
+(cd "$W" && saw rqcheck.saw) > "$W/saw.log" 2>&1 || { cat "$W/saw.log" >&2; exit 1; }
+python3 -I "$ROOT/tools/rqcheck/report.py" "$W/saw.log" "$(basename "$SRC")" "$FN" "$ROUNDING"

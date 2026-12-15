@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Fetch the pinned RISC-V NN library sources whose requantization is proved
-# in proofs/libs.
+# Fetch the pinned NN library sources whose requantization is checked in
+# proofs/libs, proofs/espnn and the rqcheck examples.
 set -euo pipefail
 DIR=${1:-build/nnlibs}
 fetch() { # name url commit path
@@ -18,3 +18,7 @@ fetch muriscv-nn-fix https://github.com/azzs11/muriscv-nn \
   c29025b26dc95d5db424aad2dafe7566216af403 Include
 fetch nmsis https://github.com/Nuclei-Software/NMSIS \
   dc728b988b6562868d311a2e14b5d9f8ebbd26b0 "NMSIS/NN/Include NMSIS/DSP/Include"
+fetch esp-nn https://github.com/espressif/esp-nn \
+  52d274223e3df576a56d97846bb851ad4cd43633 "include src"
+fetch cmsis-nn https://github.com/ARM-software/CMSIS-NN \
+  f71cc0028b81cfc68e9251368e0fc35d62cf15ff Include

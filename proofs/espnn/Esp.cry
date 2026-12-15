@@ -1,0 +1,73 @@
+// Models for the ESP-NN fast-path proofs (espnn.saw): each kernel's
+// arithmetic after its one high multiply, and TFLite Micro's double rounding
+// over a free 64-bit product.
+module Esp where
+import Rvv
+
+// RV32M mulhsu: high word of signed a times unsigned b.
+mulhsuS : [32] -> [32] -> [32]
+mulhsuS a b = drop ((sext a * zext b : [64]) >>$ 32)
+
+// esp_nn_conv_requant_params' rounding term, e1 = 1 - shift.
+rndS : [32] -> [32] -> [32]
+rndS k off = 1 + (1 << (e1 - 1)) + off * (1 << e1) where e1 = 1 - k
+
+// The four-lane loop, given a = mulhsu(2x, 2M).
+quadA : [32] -> [32] -> [32] -> [32]
+quadA a k off = (a + 2 * (a >>$ 31) + rndS k off) >>$ (1 - k)
+
+// The tail loop, given a and the sign word of 2x.
+tailA : [32] -> [32] -> [32] -> [32] -> [32]
+tailA a sx k off = (a + rndS k off + sx + sx) >>$ (1 - k)
+
+// TFLite Micro's double rounding for shift k < 0, over the product P = x M.
+refP : [64] -> [32] -> [32]
+refP P k = roundShiftAway (clip32 (roundoff rnu P 31)) (0 - k)
+
+// esp_nn_conv_requant_fast_ok, plus |res| <= bound.
+okS : [32] -> [32] -> [32] -> [32] -> [32] -> [32] -> Bit
+okS res comb mult k b off =
+  mult >=$ 0 /\ k <=$ -1 /\ k >=$ -21 /\ lim >$ 0 /\ comb <$ lim /\ comb >$ -lim
+  /\ off >=$ -128 /\ off <=$ 127 /\ b >=$ 0 /\ res <=$ b /\ res >=$ -b
+  where lim = (1 << 29) - b
+
+// Signed clamp as the kernels do it: max with lo, then min with hi.
+clampS : [32] -> [32] -> [32] -> [32]
+clampS lo hi v = if w <$ hi then w else hi where w = if v >$ lo then v else lo
+
+// mul_rq_init's constants for shift k (rs = -k).
+mulK : [32] -> [32] -> [32]
+mulK k off = 1 + (if rs == 0 then 0 else 1 << rs) + (off << (rs + 1)) where rs = 0 - k
+
+// mul_rq after the high multiply t, with the sign word of 4p.
+mulA : [32] -> [32] -> [32] -> [32] -> [32]
+mulA t sx k off = (t + mulK k off + (sx && (if k == 0 then 0 else -2))) >>$ (1 - k)
+
+// The PIE step: the sign term is -2 where (t + k) < k, and only for rs >= 1.
+mulT : [32] -> [32] -> [32] -> [32]
+mulT t k off = (t + c + (if k != 0 /\ (t + c) <$ c then -2 else 0)) >>$ (1 - k)
+  where c = mulK k off
+
+// add's input stage: t = floor(v m / 2^R), R = 30 - L, rounding shift by e.
+addIn : [32] -> [32] -> [32]
+addIn t e = if e == 0 then (t + 1) >>$ 1
+            else (t + 1 + (1 << e) + (if t <$ 0 then -2 else 0)) >>$ (e + 1)
+
+// esp_nn_sat_round_doubling_high_mul over the product P, given the sign
+// flag s = (in0 < 0) xor (in1 < 0) and the overflow flag in0 == in1 == MIN.
+espSrdhm : [64] -> Bit -> Bit -> [32]
+espSrdhm P s ovf = if ovf then 0x7fffffff else drop q
+  where v = P + (if s then 1 - 2^^30 else 2^^30) : [64]
+        t = (if v <$ 0 then 2^^31 - 1 else 0) : [64]
+        q = (v + t) >>$ 31 : [64]
+
+// esp_nn_div_by_power_of_two.
+espDiv : [32] -> [32] -> [32]
+espDiv val e = r + (if (val && mask) >$ thr then 1 else 0)
+  where mask = (1 << e) - 1
+        r = val >>$ e
+        thr = (mask >>$ 1) + (if r <$ 0 then 1 else 0)
+
+// TFLite Micro's double rounding over P = (x << left) * m, right shift r.
+refR : [64] -> [32] -> [32]
+refR P r = roundShiftAway (clip32 (roundoff rnu P 31)) r

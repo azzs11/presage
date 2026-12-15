@@ -128,6 +128,41 @@ passing anyway; that is
 [#118](https://github.com/tum-ei-eda/muriscv-nn/issues/118). At the time of
 writing all three are open.
 
+Two more libraries, chosen because they ship requantization that someone
+had worked hard to make fast:
+
+- **CMSIS-NN** (Arm): in single-rounding mode, equal to TFLM for every input.
+  In double-rounding mode, equal for every multiplier TFLite produces; at a
+  multiplier of `INT32_MIN`, which TFLite never produces, its deliberately
+  non-saturating doubling multiply wraps. That is a design choice, and now a
+  proved one.
+- **ESP-NN** (Espressif): its ESP32-P4 kernels for convolution,
+  elementwise mul and elementwise add each fold TFLM's two roundings into a
+  single high multiply (`mulhsu`) and one shift, with the derivation written
+  out in a comment and checked on the host over a range of parameters.
+  All three derivations are right, for every input their preconditions
+  admit, and so is its exact path, for every input (`proofs/espnn`). Proving it took a trick: the fast paths multiply
+  2x by 2M where the reference multiplies x by M, and no solver here would
+  relate two different 64-bit multipliers in reasonable time. Splitting the
+  proof at the product leaves the solver only linear arithmetic, which it
+  finishes in milliseconds per shift, plus one ring identity
+  ((2x)(2M) = 4xM) stated in the trust base. Two deliberately broken
+  variants confirm the split proof is not vacuous.
+
+## A tool, not a one-off
+
+Everything above was first done by hand, one library at a time. `rqcheck`
+packages it: a few lines of C put the function under test behind
+`int32_t rq(int32_t x, int32_t multiplier, int32_t shift)`, and the tool
+compiles it, proves the TFLM reference equal to the model it checks against,
+then for each of the 62 shifts either proves the function equal to TFLM or
+prints a concrete counterexample with both answers. It separates "wrong for
+some multiplier TFLite produces" from "wrong only for negative multipliers",
+handles RVV code through the one-lane intrinsics stand-in under both
+readings of mask-agnostic lanes, and checks either rounding mode. Its CI
+test runs it on code whose answers are known: CMSIS-NN in both modes, the
+muRISCV-NN bug and its fix, and NMSIS.
+
 ## What it costs, and what it buys
 
 The benchmark runs a 64-32-10 int8 MLP on scikit-learn's 8x8 digits, with
@@ -195,6 +230,9 @@ exhaustive, so that claim is "not found elsewhere", not "first".
 - The P extension results hold for draft v0.6, which may change.
 - The library proofs assume lane-wise functions and the one-lane reading of
   the intrinsics; both are stated in `proofs/libs`.
+- The ESP-NN proofs transcribe the kernels' inline assembly, take the
+  ESP32-P4 vector instructions' semantics from the code's comments, and
+  rely on three ring identities checked by hand (`proofs/espnn`).
 - riscv-formal checks are bounded model checks to the configured depth, as
   usual for riscv-formal.
 
@@ -205,8 +243,10 @@ sbt test
 scripts/formal.sh pipelined-xrq
 proofs/requant/run.sh
 proofs/libs/run.sh
+proofs/espnn/run.sh
+tools/rqcheck/test.sh
 bench/run.sh
 ```
 
-CI runs the tests, the riscv-formal checks and both proof suites on every
-push. Tool versions are pinned in `scripts/`.
+CI runs the tests, the riscv-formal checks, every proof suite and the
+rqcheck known answers on every push. Tool versions are pinned in `scripts/`.

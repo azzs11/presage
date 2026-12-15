@@ -39,6 +39,13 @@ compares with related work, is [docs/WRITEUP.md](docs/WRITEUP.md).
   extension (v0.6) the proofs show which sequences equal TFLite Micro.
   Neither has a rounding shift that rounds ties away from zero, as TFLite
   Micro does, and the proofs give the exact sequence that fixes this.
+- **Proofs on other people's code.** The same method, applied to the NN
+  kernel libraries that ship requantization for small cores: muRISCV-NN,
+  NMSIS, CMSIS-NN and ESP-NN, including ESP-NN's hand-derived ESP32-P4 fast
+  paths. One of them was wrong; see Status.
+- **rqcheck**, the method as a tool (`tools/rqcheck`): give it a C wrapper
+  around any requantization function and it returns a proof that the
+  function equals TFLite Micro, or the inputs where it doesn't.
 
 ## Verification
 
@@ -50,6 +57,8 @@ compares with related work, is [docs/WRITEUP.md](docs/WRITEUP.md).
 | Spike's Xrq extension, the Chisel Xrq datapath and the riscv-formal Xrq models = the Xrq specification | SAW proofs against one Cryptol specification, `proofs/requant/Xrq.cry` |
 | Instruction models = Spike | every RVV model run against Spike on edge cases and random operands |
 | muRISCV-NN and NMSIS RVV requantization = TFLite Micro, or a counterexample | SAW proofs on the libraries' unmodified headers through a one-lane intrinsics shim; counterexamples replayed on Spike (`proofs/libs`) |
+| ESP-NN's ESP32-P4 fast paths (convolution, mul, add) = TFLite Micro | SAW proofs on the library's code, split at the product so the solver only sees linear arithmetic (`proofs/espnn`) |
+| rqcheck gives the right answer | known answers on CMSIS-NN, muRISCV-NN (bug and fix) and NMSIS (`tools/rqcheck/test.sh`) |
 | The M, Xrq and M+Xrq cores match Spike with the same extensions | riscv-tests rv32um, Xrq programs, and random programs mixing the extensions into RV32I, retirement by retirement (`ExtensionSpec`) |
 
 See `proofs/requant/README.md` for the lemmas, the counterexamples the
@@ -66,6 +75,8 @@ rounding), and the trust base.
 | `formal` | riscv-formal wrapper, configuration, Xrq instruction models, patch |
 | `proofs/requant` | Cryptol models and SAW proofs |
 | `proofs/libs` | the same proofs on RISC-V NN libraries' requantization |
+| `proofs/espnn` | ESP-NN's ESP32-P4 requantization fast paths |
+| `tools/rqcheck` | the requantization checker, its examples and known answers |
 | `spike-xrq` | Spike extension for Xrq |
 | `bench` | benchmark: model export, kernels, cost proxy, report |
 | `scripts` | pinned tool and test-suite builds, formal runner, trace recording |
@@ -82,6 +93,8 @@ sbt test                         # unit, program, differential and Xrq tests
 scripts/formal.sh pipelined      # riscv-formal on a core (also single, *-xrq)
 proofs/requant/run.sh            # the requantization proofs
 proofs/libs/run.sh               # muRISCV-NN and NMSIS requantization
+proofs/espnn/run.sh              # ESP-NN fast paths
+tools/rqcheck/test.sh            # rqcheck on code with known answers
 bench/run.sh                     # benchmark (also needs uv, clang, yosys)
 ```
 
@@ -91,12 +104,15 @@ bench/run.sh                     # benchmark (also needs uv, clang, yosys)
 
 Done: both cores and their verification, the requantization proofs, Xrq
 in both cores, in Spike and as riscv-formal models (both Xrq cores pass
-riscv-formal), the M extension, the pipeline view below, a benchmark, and
-proofs on the requantization of two RISC-V NN libraries. NMSIS's is proved
-equal to TFLite Micro. muRISCV-NN's differs for positive shifts; that is
-reported as [muriscv-nn#117](https://github.com/tum-ei-eda/muriscv-nn/issues/117),
-with a fix, itself proved, in
-[#119](https://github.com/tum-ei-eda/muriscv-nn/pull/119).
+riscv-formal), the M extension, the pipeline view below, a benchmark,
+rqcheck, and proofs on the requantization of four NN kernel libraries:
+
+| Library | Result |
+|---|---|
+| NMSIS | RVV helpers equal TFLite Micro |
+| CMSIS-NN | equal in single rounding; in double rounding, equal for every multiplier TFLite produces |
+| ESP-NN | ESP32-P4 fast paths for convolution, mul and add equal TFLite Micro, and so does its exact path, for every input |
+| muRISCV-NN | RVV helpers differ for positive shifts: [muriscv-nn#117](https://github.com/tum-ei-eda/muriscv-nn/issues/117), with a fix, itself proved, in [#119](https://github.com/tum-ei-eda/muriscv-nn/pull/119) |
 
 ## Benchmark
 
