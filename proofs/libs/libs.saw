@@ -1,0 +1,71 @@
+// RVV requantization helpers of muRISCV-NN and NMSIS against TensorFlow Lite
+// Micro's MultiplyByQuantizedMultiplier (default, double rounding). Library
+// code is unmodified, compiled against shim/riscv_vector.h (proofs/libs/run.sh).
+import "../requant/Rvv.cry";
+import "../requant/Contracts.cry";
+
+tflm   <- llvm_load_module "../../build/proofs/tflm_double.bc";
+nmsis  <- llvm_load_module "../../build/proofs/nmsis.bc";
+mnn    <- llvm_load_module "../../build/proofs/muriscv_ma0.bc";
+mnn_ma <- llvm_load_module "../../build/proofs/muriscv_ma1.bc";
+let solver = z3;
+
+// Q1-Q3: the shim's arithmetic intrinsics equal the Spike-checked models.
+let q_spec2 f = do {
+  a <- llvm_fresh_var "a" (llvm_int 32);
+  b <- llvm_fresh_var "b" (llvm_int 32);
+  llvm_execute_func [llvm_term a, llvm_term b];
+  llvm_return (llvm_term {{ f a b }});
+};
+let vsmul_spec = q_spec2 {{ vsmul rnu }};
+vsmul_n  <- llvm_verify nmsis  "shim_vsmul_rnu" [] false vsmul_spec solver;
+vsmul_u  <- llvm_verify mnn    "shim_vsmul_rnu" [] false vsmul_spec solver;
+llvm_verify nmsis "shim_vsra_e" [] false (q_spec2 {{ vsra }}) solver;
+llvm_verify nmsis "shim_vsll_e" [] false (q_spec2 {{ vsll }}) solver;
+print "Q1-Q3 proved: shim vsmul under rnu, vsra, vsll == Rvv.cry";
+
+// The double-rounding sequence of L3 (proofs/requant), which equals TFLite
+// Micro's MultiplyByQuantizedMultiplier under the same contract. One proof per
+// shift k in -31..30 (exactly shiftOk), with vsmul, already replaced by its
+// proved specification, left uninterpreted.
+let requant_spec k = do {
+  x <- llvm_fresh_var "x" (llvm_int 32);
+  m <- llvm_fresh_var "m" (llvm_int 32);
+  llvm_precond {{ leftShiftFits x k }};
+  llvm_execute_func [llvm_term x, llvm_term m, llvm_term k];
+  llvm_return (llvm_term {{ requantDouble x m k }});
+};
+let per_shift mod fn ov ks = for ks (\k ->
+  llvm_verify mod fn [ov] false (requant_spec k) (unint_z3 ["vsmul"]));
+let all_shifts = eval_list {{ [ k - 31 | k <- [0 .. 61] ] : [62][32] }};
+let nonpos_shifts = eval_list {{ [ k - 31 | k <- [0 .. 31] ] : [32][32] }};
+
+per_shift nmsis "nmsis_m4" vsmul_n all_shifts;
+per_shift nmsis "nmsis_m8" vsmul_n all_shifts;
+print "N1-N2 proved: NMSIS riscv_nn_requantize_m4_rvv, _m8_rvv == TFLite Micro, whole contract";
+
+per_shift mnn "muriscv_m8" vsmul_u nonpos_shifts;
+per_shift mnn "muriscv_m4" vsmul_u nonpos_shifts;
+per_shift mnn "muriscv_m2" vsmul_u nonpos_shifts;
+print "U1-U3 proved: muRISCV-NN requantize_vec, _vint32m4, _vint32m2 == TFLite Micro for shift <= 0,";
+print "              when mask-agnostic lanes keep their value";
+let nonpos = {{ \(s : [32]) -> s <=$ 0 }};
+
+// Refutations: the functions as clang compiled them (wrapping arithmetic),
+// against TFLite Micro's own code, with multipliers as TFLite's
+// QuantizeMultiplier produces them (2^30 <= m < 2^31) and x in int16, so a
+// witness looks like a real accumulator.
+t <- llvm_extract tflm "tflm_mbqm";
+let refute name lib cond = do {
+  f <- llvm_extract lib name;
+  print (str_concat "disagreement for " name);
+  sat_print solver {{ \x m s -> shiftOk s /\ leftShiftFits x s /\ m >=$ 0x40000000 /\ x + 0x00008000 < 0x00010000 /\ cond s
+                                /\ f x m s != t x m s }};
+};
+refute "muriscv_m8" mnn {{ \(s : [32]) -> s >$ 0 }};
+refute "muriscv_m4" mnn {{ \(s : [32]) -> s >$ 0 }};
+refute "muriscv_m2" mnn {{ \(s : [32]) -> s >$ 0 }};
+print "mask-agnostic lanes set to all ones:";
+refute "muriscv_m8" mnn_ma nonpos;
+refute "muriscv_m4" mnn_ma nonpos;
+refute "muriscv_m2" mnn_ma nonpos;

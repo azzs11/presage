@@ -43,6 +43,7 @@ using only open tools.
 | TFLite Micro = RVV, P v0.6 and Xrq sequences | SAW proofs on TFLite Micro's unmodified code compiled by clang, for every input in its contract (`proofs/requant`) |
 | Spike's Xrq extension, the Chisel Xrq datapath and the riscv-formal Xrq models = the Xrq specification | SAW proofs against one Cryptol specification, `proofs/requant/Xrq.cry` |
 | Instruction models = Spike | every RVV model run against Spike on edge cases and random operands |
+| muRISCV-NN and NMSIS RVV requantization = TFLite Micro, or a counterexample | SAW proofs on the libraries' unmodified headers through a one-lane intrinsics shim; counterexamples replayed on Spike (`proofs/libs`) |
 | The M, Xrq and M+Xrq cores match Spike with the same extensions | riscv-tests rv32um, Xrq programs, and random programs mixing the extensions into RV32I, retirement by retirement (`ExtensionSpec`) |
 
 See `proofs/requant/README.md` for the lemmas, the counterexamples the
@@ -58,6 +59,7 @@ rounding), and the trust base.
 | `programs` | self-checking assembly test programs |
 | `formal` | riscv-formal wrapper, configuration, Xrq instruction models, patch |
 | `proofs/requant` | Cryptol models and SAW proofs |
+| `proofs/libs` | the same proofs on RISC-V NN libraries' requantization |
 | `spike-xrq` | Spike extension for Xrq |
 | `bench` | benchmark: model export, kernels, cost proxy, report |
 | `scripts` | pinned tool and test-suite builds, formal runner, trace recording |
@@ -73,6 +75,7 @@ for the proofs.
 sbt test                         # unit, program, differential and Xrq tests
 scripts/formal.sh pipelined      # riscv-formal on a core (also single, *-xrq)
 proofs/requant/run.sh            # the requantization proofs
+proofs/libs/run.sh               # muRISCV-NN and NMSIS requantization
 bench/run.sh                     # benchmark (also needs uv, clang, yosys)
 ```
 
@@ -82,7 +85,9 @@ bench/run.sh                     # benchmark (also needs uv, clang, yosys)
 
 Done: both cores and their verification, the requantization proofs, Xrq
 in both cores, in Spike and as riscv-formal models (both Xrq cores pass
-riscv-formal), the M extension, the pipeline view below, and a benchmark.
+riscv-formal), the M extension, the pipeline view below, a benchmark, and proofs on the
+requantization of two RISC-V NN libraries: NMSIS's is proved equal to
+TFLite Micro; muRISCV-NN's differs for positive shifts (`proofs/libs`).
 
 ## Benchmark
 

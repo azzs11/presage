@@ -101,3 +101,16 @@ jobs:
           echo "$HOME/saw/bin" >> "$GITHUB_PATH"
       - name: Prove requantization sequences
         run: proofs/requant/run.sh
+      - name: Cache xPack GCC
+        id: xpack-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/xpack
+          key: xpack-riscv-none-elf-gcc-15.2.0-1-linux-x64
+      - name: Install xPack GCC
+        if: steps.xpack-cache.outputs.cache-hit != 'true'
+        run: |
+          curl -sSLf -o /tmp/xpack.tgz https://github.com/xpack-dev-tools/riscv-none-elf-gcc-xpack/releases/download/v15.2.0-1/xpack-riscv-none-elf-gcc-15.2.0-1-linux-x64.tar.gz
+          mkdir -p ~/xpack && tar xzf /tmp/xpack.tgz -C ~/xpack --strip-components=1
+      - name: Prove NN library requantization
+        run: XPACK=$HOME/xpack proofs/libs/run.sh
