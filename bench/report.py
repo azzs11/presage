@@ -21,6 +21,7 @@ def main():
     model = json.load(open(B / "model.json"))
     cycles = list(csv.DictReader(open(B / "cycles.csv")))
     cost = list(csv.DictReader(open(B / "cost.csv")))
+    sky = {(r["core"], r["config"]): r for r in csv.DictReader(open(B / "sky130.csv"))}
     golden = {m: (B / f"golden-{m}.txt").read_text().strip() for m in ("double", "single")}
     commit = git("describe", "--tags", "--always")
     dirty = bool(git("status", "--porcelain"))
@@ -81,6 +82,38 @@ def main():
             t = int(r["cmos_transistors"])
             out.append(f"| {core} | {r['config']} | {int(r['cells']):,} | {t:,} | "
                        f"{t / base:.2f}x |")
+    out.append("")
+    out.append("## Standard cells (sky130)\n")
+    out.append("`bench/sky130.sh`: SkyWater sky130 HD cells at the typical corner (25 C, 1.8 V), "
+               "mapped by Yosys and sized by ABC. The path is ABC's longest register-to-register "
+               "delay without wire load: a lower bound on the clock period, not signoff timing. "
+               "The multiplier and divider are combinational, and the register file is "
+               "flip-flops.\n")
+    out.append("| core | config | area (um^2) | vs rv32i | path (ns) | fmax bound (MHz) |")
+    out.append("|---|---|---:|---:|---:|---:|")
+    for core in ("single", "pipelined"):
+        base = float(sky[(core, "rv32i")]["area_um2"])
+        for cfg in ("rv32i", "rv32im", "rv32i-xrq", "rv32im-xrq"):
+            r = sky[(core, cfg)]
+            area, ns = float(r["area_um2"]), float(r["path_ps"]) / 1000
+            out.append(f"| {core} | {cfg} | {area:,.0f} | {area / base:.2f}x | {ns:.2f} | "
+                       f"{1000 / ns:.0f} |")
+    out.append("")
+    out.append("## Time per inference\n")
+    out.append("Mean cycles per image times the path above: `loop` on the core without Xrq, "
+               "`xrq` on the core with it, so the Xrq kernel pays for any longer path.\n")
+    out.append("| core | rounding | isa | loop (us) | xrq (us) | loop / xrq |")
+    out.append("|---|---|---|---:|---:|---:|")
+    names = {"SingleCycle": "single", "Pipelined": "pipelined"}
+    for core in ("SingleCycle", "Pipelined"):
+        for rounding in ("double", "single"):
+            for isa in ("rv32i", "rv32im"):
+                t = {}
+                for kernel, cfg in (("loop", isa), ("xrq", isa + "-xrq")):
+                    ns = float(sky[(names[core], cfg)]["path_ps"]) / 1000
+                    t[kernel] = statistics.mean(groups[(core, isa, kernel, rounding)]) * ns / 1000
+                out.append(f"| {core} | {rounding} | {isa} | {t['loop']:,.1f} | {t['xrq']:,.1f} | "
+                           f"{t['loop'] / t['xrq']:.2f}x |")
     out.append("")
     (B / "RESULTS.md").write_text("\n".join(out))
     print(f"wrote {B / 'RESULTS.md'}")

@@ -10,7 +10,8 @@
 #   5. BenchSpec           every program on both cores: outputs must equal TFLM's
 #                          reference; cycles per image to build/bench/cycles.csv
 #   6. bench/cost.sh       hardware-cost proxy to build/bench/cost.csv
-#   7. bench/report.py     build/bench/RESULTS.md from the above
+#   7. bench/sky130.sh     sky130 area and critical path to build/bench/sky130.csv
+#   8. bench/report.py     build/bench/RESULTS.md from the above
 #
 # Needs uv, clang++, sbt, verilator, yosys, and a RISC-V GCC with newlib and
 # libstdc++ for rv32i/rv32im (RISCV_PREFIX, default the pinned xPack
@@ -69,4 +70,5 @@ done
 
 sbt -batch "testOnly presage.core.BenchSpec"
 bench/cost.sh
+bench/sky130.sh
 python3 bench/report.py "$B"
