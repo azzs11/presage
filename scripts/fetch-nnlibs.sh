@@ -13,5 +13,8 @@ fetch() { # name url commit path
 }
 fetch muriscv-nn https://github.com/tum-ei-eda/muriscv-nn \
   dc4865c25bcd14adca40c8db53fa1336f5675405 Include
+# The fix proposed upstream (tum-ei-eda/muriscv-nn#119).
+fetch muriscv-nn-fix https://github.com/azzs11/muriscv-nn \
+  c29025b26dc95d5db424aad2dafe7566216af403 Include
 fetch nmsis https://github.com/Nuclei-Software/NMSIS \
   dc728b988b6562868d311a2e14b5d9f8ebbd26b0 "NMSIS/NN/Include NMSIS/DSP/Include"

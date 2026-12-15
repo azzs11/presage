@@ -14,6 +14,7 @@ Needs `clang`, `saw` 1.6 (with `z3`), `spike` and the xPack
 | Library | Commit | Functions |
 |---|---|---|
 | muRISCV-NN | `dc4865c` | `muriscv_nn_requantize_vec`, `muriscv_nn_requantize_vint32m4`, `muriscv_nn_requantize_vint32m2` |
+| muRISCV-NN, proposed fix ([#119](https://github.com/tum-ei-eda/muriscv-nn/pull/119)) | `c29025b` (fork) | same three |
 | NMSIS (NN) | `dc728b9` | `riscv_nn_requantize_m4_rvv`, `riscv_nn_requantize_m8_rvv` |
 
 ## Method
@@ -40,6 +41,7 @@ use.
 |---|---|
 | N1–N2 | NMSIS `_m4_rvv`, `_m8_rvv` = TFLite Micro, for every input in its contract |
 | U1–U3 | muRISCV-NN's three helpers = TFLite Micro for shift ≤ 0, when mask-agnostic lanes keep their value |
+| F1–F3 | the proposed fix = TFLite Micro, for every input in its contract, whether mask-agnostic lanes keep their value or become all ones |
 
 The solver finds disagreements with TFLite Micro's own code, with a
 multiplier as TFLite's `QuantizeMultiplier` produces it (2^30 ≤ m < 2^31)
@@ -60,6 +62,8 @@ and x in int16:
   the threshold is −1 and the result rounds up wrongly. NMSIS uses `_tumu`
   and is not affected. Spike keeps inactive lanes, so this one is shown by
   the solver only.
+
+Reported as [muriscv-nn#117](https://github.com/tum-ei-eda/muriscv-nn/issues/117).
 
 ## Trust base
 

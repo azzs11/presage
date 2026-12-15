@@ -74,6 +74,8 @@ static inline int32_t shim_sub(int32_t a, int32_t b) { return (int32_t)((uint32_
       size_t vl) { (void)vl; return (vint32##L##_t){a.v & b.v}; }                                \
   static inline vint32##L##_t __riscv_vsub_vx_i32##L(vint32##L##_t a, int32_t b, size_t vl) {   \
     (void)vl; return (vint32##L##_t){shim_sub(a.v, b)}; }                                        \
+  static inline vint32##L##_t __riscv_vmax_vx_i32##L(vint32##L##_t a, int32_t b, size_t vl) {   \
+    (void)vl; return (vint32##L##_t){a.v > b ? a.v : b}; }                                       \
   static inline vint32##L##_t __riscv_vneg_v_i32##L(vint32##L##_t a, size_t vl) {               \
     (void)vl; return (vint32##L##_t){shim_sub(0, a.v)}; }                                        \
   static inline vuint32##L##_t __riscv_vreinterpret_v_i32##L##_u32##L(vint32##L##_t a) {        \

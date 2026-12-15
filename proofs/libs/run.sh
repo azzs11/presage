@@ -18,6 +18,10 @@ for ma in 0 1; do
   "${C[@]}" -DLIB_MURISCV -DSHIM_MA_ONES=$ma -I $L/muriscv-nn/Include proofs/libs/libs.c \
     -o build/proofs/muriscv_ma$ma.bc
 done
+for ma in 0 1; do
+  "${C[@]}" -DLIB_MURISCV -DSHIM_MA_ONES=$ma -I $L/muriscv-nn-fix/Include proofs/libs/libs.c \
+    -o build/proofs/muriscv_fix_ma$ma.bc
+done
 "${C[@]}" -DLIB_NMSIS -I proofs/libs/nmsis-host -I $L/nmsis/NMSIS/NN/Include -I $L/nmsis/NMSIS/DSP/Include \
   proofs/libs/libs.c -o build/proofs/nmsis.bc
 (cd proofs/libs && saw libs.saw) | tee build/proofs/libs.log

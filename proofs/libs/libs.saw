@@ -8,6 +8,8 @@ tflm   <- llvm_load_module "../../build/proofs/tflm_double.bc";
 nmsis  <- llvm_load_module "../../build/proofs/nmsis.bc";
 mnn    <- llvm_load_module "../../build/proofs/muriscv_ma0.bc";
 mnn_ma <- llvm_load_module "../../build/proofs/muriscv_ma1.bc";
+fix    <- llvm_load_module "../../build/proofs/muriscv_fix_ma0.bc";
+fix_ma <- llvm_load_module "../../build/proofs/muriscv_fix_ma1.bc";
 let solver = z3;
 
 // Q1-Q3: the shim's arithmetic intrinsics equal the Spike-checked models.
@@ -20,6 +22,8 @@ let q_spec2 f = do {
 let vsmul_spec = q_spec2 {{ vsmul rnu }};
 vsmul_n  <- llvm_verify nmsis  "shim_vsmul_rnu" [] false vsmul_spec solver;
 vsmul_u  <- llvm_verify mnn    "shim_vsmul_rnu" [] false vsmul_spec solver;
+vsmul_f  <- llvm_verify fix    "shim_vsmul_rnu" [] false vsmul_spec solver;
+vsmul_fa <- llvm_verify fix_ma "shim_vsmul_rnu" [] false vsmul_spec solver;
 llvm_verify nmsis "shim_vsra_e" [] false (q_spec2 {{ vsra }}) solver;
 llvm_verify nmsis "shim_vsll_e" [] false (q_spec2 {{ vsll }}) solver;
 print "Q1-Q3 proved: shim vsmul under rnu, vsra, vsll == Rvv.cry";
@@ -50,6 +54,13 @@ per_shift mnn "muriscv_m2" vsmul_u nonpos_shifts;
 print "U1-U3 proved: muRISCV-NN requantize_vec, _vint32m4, _vint32m2 == TFLite Micro for shift <= 0,";
 print "              when mask-agnostic lanes keep their value";
 let nonpos = {{ \(s : [32]) -> s <=$ 0 }};
+
+for ["muriscv_m8", "muriscv_m4", "muriscv_m2"] (\fn -> do {
+  per_shift fix fn vsmul_f all_shifts;
+  per_shift fix_ma fn vsmul_fa all_shifts;
+});
+print "F1-F3 proved: the proposed muRISCV-NN fix (muriscv-nn#119) == TFLite Micro, whole contract,";
+print "              whether mask-agnostic lanes keep their value or become all ones";
 
 // Refutations: the functions as clang compiled them (wrapping arithmetic),
 // against TFLite Micro's own code, with multipliers as TFLite's
