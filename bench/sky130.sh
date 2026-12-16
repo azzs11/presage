@@ -4,7 +4,8 @@
 # the library's cells and ABC sizes the gates, then reports the mapped area
 # and the longest combinational path between registers. That delay is ABC's
 # estimate without wire load: a lower bound on the clock period, not signoff
-# timing. Reads the Verilog bench/cost.sh emitted to build/bench/cost.
+# timing (bench/sta.sh times the mapped netlist). Reads the Verilog
+# bench/cost.sh emitted to build/bench/cost.
 # Writes build/bench/sky130.csv. Needs yosys (with ABC) and curl.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -34,7 +35,7 @@ map() {
   yosys -q -l "$dir/sky130.log" -p "read_liberty -lib $LIB; read_verilog -sv $dir/*.sv; \
     synth -flatten -top $top; delete t:\$scopeinfo; dfflibmap -liberty $LIB; \
     abc -liberty $LIB -script +strash;dch;map,-B,0.9;topo;stime,-c;buffer,-c;upsize,-c;dnsize,-c;stime,-p; \
-    opt_clean; tee -o $dir/sky130_stat.txt stat -liberty $LIB" >/dev/null 2>&1 ||
+    opt_clean; write_verilog -noattr -noexpr $dir/sky130.v; tee -o $dir/sky130_stat.txt stat -liberty $LIB" >/dev/null 2>&1 ||
     { tail "$dir/sky130.log" >&2; return 1; }
 }
 export -f map

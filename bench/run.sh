@@ -11,9 +11,10 @@
 #                          reference; cycles per image to build/bench/cycles.csv
 #   6. bench/cost.sh       hardware-cost proxy to build/bench/cost.csv
 #   7. bench/sky130.sh     sky130 area and critical path to build/bench/sky130.csv
-#   8. bench/report.py     build/bench/RESULTS.md from the above
+#   8. bench/sta.sh        OpenSTA clock period to build/bench/sta.csv
+#   9. bench/report.py     build/bench/RESULTS.md from the above
 #
-# Needs uv, clang++, sbt, verilator, yosys, and a RISC-V GCC with newlib and
+# Needs uv, clang++, sbt, verilator, yosys, docker, and a RISC-V GCC with newlib and
 # libstdc++ for rv32i/rv32im (RISCV_PREFIX, default the pinned xPack
 # riscv-none-elf-gcc 15.2.0-1 in ~/.local/opt).
 set -euo pipefail
@@ -71,4 +72,5 @@ done
 sbt -batch "testOnly presage.core.BenchSpec"
 bench/cost.sh
 bench/sky130.sh
+bench/sta.sh
 python3 bench/report.py "$B"
