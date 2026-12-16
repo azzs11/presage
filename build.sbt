@@ -1,6 +1,21 @@
 ThisBuild / scalaVersion := "2.13.18"
-ThisBuild / version := "0.1.0"
+// Releases set the version from the tag (.github/workflows/package.yml).
+ThisBuild / version := sys.env.getOrElse("PRESAGE_VERSION", "0.1.0-SNAPSHOT")
 ThisBuild / organization := "io.github.azzs11"
+ThisBuild / homepage := Some(url("https://github.com/azzs11/presage"))
+ThisBuild / scmInfo := Some(
+  ScmInfo(url("https://github.com/azzs11/presage"), "scm:git@github.com:azzs11/presage.git")
+)
+
+// GitHub Packages Maven registry; the token comes from the environment.
+ThisBuild / publishTo := Some(
+  "GitHub Packages" at "https://maven.pkg.github.com/azzs11/presage"
+)
+ThisBuild / credentials ++= sys.env
+  .get("GITHUB_TOKEN")
+  .map(Credentials("GitHub Package Registry", "maven.pkg.github.com", "azzs11", _))
+  .toSeq
+ThisBuild / publishMavenStyle := true
 
 val chiselVersion = "7.17.0"
 
