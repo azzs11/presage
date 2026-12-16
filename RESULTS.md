@@ -1,6 +1,6 @@
 # Benchmark results
 
-Produced by `bench/run.sh` at commit `bench-v2`. Every number below is read from that run's output files.
+Produced by `bench/run.sh` at commit `bench-v3`. Every number below is read from that run's output files.
 
 ## Model
 
@@ -59,30 +59,43 @@ Yosys generic synthesis (`bench/cost.sh`): cells and Yosys's CMOS transistor est
 
 ## Standard cells (sky130)
 
-`bench/sky130.sh`: SkyWater sky130 HD cells at the typical corner (25 C, 1.8 V), mapped by Yosys and sized by ABC. The path is ABC's longest register-to-register delay without wire load: a lower bound on the clock period, not signoff timing. The multiplier and divider are combinational, and the register file is flip-flops.
+`bench/sky130.sh`: SkyWater sky130 HD cells at the typical corner (25 C, 1.8 V), mapped by Yosys and sized by ABC. `bench/sta.sh` then times each mapped netlist with OpenSTA: one ideal clock, the library's default wire-load model, inputs and outputs at zero external delay (memory access time left out). The period includes clock-to-q and setup; ABC's delay, shown for comparison, is combinational only. Pre-placement timing, not signoff. The multiplier and divider are combinational, and the register file is flip-flops.
 
-| core | config | area (um^2) | vs rv32i | path (ns) | fmax bound (MHz) |
-|---|---|---:|---:|---:|---:|
-| single | rv32i | 71,589 | 1.00x | 5.80 | 172 |
-| single | rv32im | 216,287 | 3.02x | 63.55 | 16 |
-| single | rv32i-xrq | 131,043 | 1.83x | 11.58 | 86 |
-| single | rv32im-xrq | 229,570 | 3.21x | 63.59 | 16 |
-| pipelined | rv32i | 96,987 | 1.00x | 4.32 | 232 |
-| pipelined | rv32im | 231,382 | 2.39x | 63.93 | 16 |
-| pipelined | rv32i-xrq | 156,222 | 1.61x | 11.51 | 87 |
-| pipelined | rv32im-xrq | 249,070 | 2.57x | 65.27 | 15 |
+| core | config | area (um^2) | vs rv32i | ABC path (ns) | STA period (ns) | fmax (MHz) |
+|---|---|---:|---:|---:|---:|---:|
+| single | rv32i | 71,589 | 1.00x | 5.80 | 7.21 | 139 |
+| single | rv32im | 216,287 | 3.02x | 63.55 | 64.20 | 16 |
+| single | rv32i-xrq | 131,043 | 1.83x | 11.58 | 13.91 | 72 |
+| single | rv32im-xrq | 229,570 | 3.21x | 63.59 | 64.57 | 15 |
+| pipelined | rv32i | 96,987 | 1.00x | 4.32 | 5.29 | 189 |
+| pipelined | rv32im | 231,382 | 2.39x | 63.93 | 64.92 | 15 |
+| pipelined | rv32i-xrq | 156,222 | 1.61x | 11.51 | 12.43 | 80 |
+| pipelined | rv32im-xrq | 249,070 | 2.57x | 65.27 | 66.23 | 15 |
+
+Worst path, as the registers (or ports) it joins:
+
+| core | config | from | to |
+|---|---|---|---|
+| single | rv32i | `io_imem_data[18]` | `rf.regs_15[0]` |
+| single | rv32im | `io_imem_data[23]` | `rf.regs_29[31]` |
+| single | rv32i-xrq | `csr.rqshift[31]` | `rf.regs_31[0]` |
+| single | rv32im-xrq | `io_imem_data[20]` | `rf.regs_31[29]` |
+| pipelined | rv32i | `memwb_rvfi_insn[11]` | `exmem_next[31]` |
+| pipelined | rv32im | `memwb_rvfi_insn[11]` | `exmem_result[27]` |
+| pipelined | rv32i-xrq | `memwb_rvfi_insn[11]` | `exmem_result[4]` |
+| pipelined | rv32im-xrq | `memwb_rvfi_insn[11]` | `exmem_result[29]` |
 
 ## Time per inference
 
-Mean cycles per image times the path above: `loop` on the core without Xrq, `xrq` on the core with it, so the Xrq kernel pays for any longer path.
+Mean cycles per image times the STA period above: `loop` on the core without Xrq, `xrq` on the core with it, so the Xrq kernel pays for any longer path.
 
 | core | rounding | isa | loop (us) | xrq (us) | loop / xrq |
 |---|---|---|---:|---:|---:|
-| SingleCycle | double | rv32i | 1,771.2 | 3,279.6 | 0.54x |
-| SingleCycle | double | rv32im | 1,419.6 | 1,310.3 | 1.08x |
-| SingleCycle | single | rv32i | 1,765.0 | 3,275.7 | 0.54x |
-| SingleCycle | single | rv32im | 1,346.3 | 1,288.9 | 1.04x |
-| Pipelined | double | rv32i | 1,817.4 | 4,523.2 | 0.40x |
-| Pipelined | double | rv32im | 1,764.6 | 1,657.1 | 1.06x |
-| Pipelined | single | rv32i | 1,812.1 | 4,519.3 | 0.40x |
-| Pipelined | single | rv32im | 1,680.1 | 1,637.9 | 1.03x |
+| SingleCycle | double | rv32i | 2,201.4 | 3,937.6 | 0.56x |
+| SingleCycle | double | rv32im | 1,434.2 | 1,330.5 | 1.08x |
+| SingleCycle | single | rv32i | 2,193.7 | 3,933.0 | 0.56x |
+| SingleCycle | single | rv32im | 1,360.2 | 1,308.8 | 1.04x |
+| Pipelined | double | rv32i | 2,228.6 | 4,883.4 | 0.46x |
+| Pipelined | double | rv32im | 1,792.1 | 1,681.5 | 1.07x |
+| Pipelined | single | rv32i | 2,222.1 | 4,879.2 | 0.46x |
+| Pipelined | single | rv32im | 1,706.3 | 1,662.0 | 1.03x |
