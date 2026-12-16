@@ -1,0 +1,103 @@
+// Whole fully-connected kernels == Kernels.cry's `fc`, for every input, weight,
+// bias, multiplier, shift, offset and activation bound that TFLite Micro's
+// preconditions allow, at the shape in build/proofs/kernel_shape.saw.
+//
+// Compositional: each kernel's requantization calls are replaced by
+// specifications proved first, in the same bitcode, and kept uninterpreted in
+// the solver, so it never re-does the requantization reasoning:
+//   TFLM's MultiplyByQuantizedMultiplier == xrqDouble / xrqSingle (R3, R4)
+//   the Spike C semantics xrq_* == rq* of Xrq.cry (S1-S4)
+// Every kernel is proved equal to the same Cryptol term, so the kernels are
+// equal to each other.
+enable_experimental;
+import "Kernels.cry";
+import "../requant/Xrq.cry";
+import "../requant/Contracts.cry";
+include "../../build/proofs/kernel_shape.saw";
+
+let tactic = unint_z3 ["rqMulh", "rqRshr", "rqMulsr"];
+
+let i8 = llvm_int 8;
+let i32 = llvm_int 32;
+
+let fc_spec rq contract = do {
+  x <- llvm_fresh_var "x" (llvm_array n_in i8);
+  w <- llvm_fresh_var "w" (llvm_array n_out (llvm_array n_in i8));
+  b <- llvm_fresh_var "bias" (llvm_array n_out i32);
+  m <- llvm_fresh_var "mult" (llvm_array n_out i32);
+  s <- llvm_fresh_var "shift" (llvm_array n_out i32);
+  inOff <- llvm_fresh_var "inOff" i32;
+  outOff <- llvm_fresh_var "outOff" i32;
+  lo <- llvm_fresh_var "lo" i32;
+  hi <- llvm_fresh_var "hi" i32;
+  px <- llvm_alloc_readonly (llvm_array n_in i8);
+  llvm_points_to px (llvm_term x);
+  pw <- llvm_alloc_readonly (llvm_array n_w i8);
+  llvm_points_to pw (llvm_term {{ join w }});
+  pb <- llvm_alloc_readonly (llvm_array n_out i32);
+  llvm_points_to pb (llvm_term b);
+  pm <- llvm_alloc_readonly (llvm_array n_out i32);
+  llvm_points_to pm (llvm_term m);
+  ps <- llvm_alloc_readonly (llvm_array n_out i32);
+  llvm_points_to ps (llvm_term s);
+  po <- llvm_alloc (llvm_array n_out i8);
+  llvm_precond {{ offsetOk inOff /\ offsetOk outOff /\ boundsOk lo hi
+                  /\ and [ channelOk contract rq x wc inOff bc mc sc outOff
+                         | wc <- w | bc <- b | mc <- m | sc <- s ] }};
+  llvm_execute_func [px, pw, pb, pm, ps, llvm_term inOff, llvm_term outOff,
+                     llvm_term lo, llvm_term hi, po];
+  llvm_points_to po (llvm_term {{ fc rq x w b m s inOff outOff lo hi }});
+};
+
+let mbqm = "_ZN6tflite5micro29MultiplyByQuantizedMultiplierEiii";
+let mbqm_spec contract rq = do {
+  x <- llvm_fresh_var "x" i32;
+  m <- llvm_fresh_var "m" i32;
+  s <- llvm_fresh_var "s" i32;
+  llvm_precond {{ shiftOk s /\ contract x m s }};
+  llvm_execute_func [llvm_term x, llvm_term m, llvm_term s];
+  llvm_return (llvm_term {{ rq x m s }});
+};
+let binary spec = do {
+  a <- llvm_fresh_var "a" i32;
+  b <- llvm_fresh_var "b" i32;
+  llvm_execute_func [llvm_term a, llvm_term b];
+  llvm_return (llvm_term {{ spec a b }});
+};
+let mulsr_spec = do {
+  a <- llvm_fresh_var "a" i32;
+  b <- llvm_fresh_var "b" i32;
+  s <- llvm_fresh_var "s" i32;
+  llvm_execute_func [llvm_term a, llvm_term b, llvm_term s];
+  llvm_return (llvm_term {{ rqMulsr a b s }});
+};
+
+// TFLite Micro's reference kernel and the benchmark's loop kernel: both call
+// MultiplyByQuantizedMultiplier.
+let tflm_like file label = do {
+  d <- llvm_load_module (str_concat (str_concat "../../build/proofs/fc_" file) "_double.bc");
+  ov <- llvm_verify d mbqm [] false (mbqm_spec {{ doubleContract }} {{ xrqDouble }}) z3;
+  llvm_verify d "kernel_fc" [ov] false (fc_spec {{ xrqDouble }} {{ doubleContract }}) tactic;
+  print (str_concat label ", double rounding == fc");
+  s <- llvm_load_module (str_concat (str_concat "../../build/proofs/fc_" file) "_single.bc");
+  ov1 <- llvm_verify s mbqm [] false (mbqm_spec {{ singleContract }} {{ xrqSingle }}) z3;
+  llvm_verify s "kernel_fc" [ov1] false (fc_spec {{ xrqSingle }} {{ singleContract }}) tactic;
+  print (str_concat label ", single rounding == fc");
+};
+
+tflm_like "tflm" "K1-K2 proved: TFLite Micro FullyConnectedPerChannel";
+tflm_like "loop" "K3-K4 proved: benchmark loop kernel";
+
+// The Xrq kernel, with the Spike extension's C semantics for the instructions.
+let fn name = str_concat "_ZN12_GLOBAL__N_1" name;
+d <- llvm_load_module "../../build/proofs/fc_xrq_double.bc";
+mulh <- llvm_verify d (fn "8xrq_mulhEjj") [] false (binary {{ rqMulh }}) z3;
+rshr <- llvm_verify d (fn "8xrq_rshrEjj") [] false (binary {{ rqRshr }}) z3;
+clip <- llvm_verify d (fn "8xrq_clipEjj") [] false (binary {{ rqClip }}) z3;
+llvm_verify d "kernel_fc" [mulh, rshr, clip] false (fc_spec {{ xrqDouble }} {{ doubleContract }}) tactic;
+print "K5 proved: benchmark Xrq kernel, double rounding == fc";
+s <- llvm_load_module "../../build/proofs/fc_xrq_single.bc";
+mulsr <- llvm_verify s (fn "9xrq_mulsrEjjj") [] false mulsr_spec z3;
+clip <- llvm_verify s (fn "8xrq_clipEjj") [] false (binary {{ rqClip }}) z3;
+llvm_verify s "kernel_fc" [mulsr, clip] false (fc_spec {{ xrqSingle }} {{ singleContract }}) tactic;
+print "K6 proved: benchmark Xrq kernel, single rounding == fc";

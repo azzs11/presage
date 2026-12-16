@@ -101,6 +101,8 @@ jobs:
           echo "$HOME/saw/bin" >> "$GITHUB_PATH"
       - name: Prove requantization sequences
         run: proofs/requant/run.sh
+      - name: Prove fully-connected kernels
+        run: proofs/kernels/run.sh
       - name: Cache xPack GCC
         id: xpack-cache
         uses: actions/cache@v4

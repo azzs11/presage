@@ -1,0 +1,57 @@
+// A fully-connected int8 layer, per-channel requantization, as TensorFlow
+// Lite Micro's reference kernel computes it. `rq` is the requantization of
+// one accumulator; kernels.saw instantiates it with xrqDouble or xrqSingle,
+// which proofs/requant (R3, R4) proved equal to TFLite Micro's
+// MultiplyByQuantizedMultiplier.
+module Kernels where
+
+import Contracts
+import Xrq
+
+// sum over d of w[d] * (x[d] + inputOffset), then + bias, in int32.
+accum : {i} (fin i) => [i][8] -> [i][8] -> [32] -> [32] -> [32]
+accum w x off bias = foldl (+) 0 [ sext wd * (sext xd + off) | wd <- w | xd <- x ] + bias
+
+clamp : [32] -> [32] -> [32] -> [32]
+clamp v lo hi = if v' >$ hi then hi else v'
+  where v' = if v <$ lo then lo else v
+
+fc : {i, o} (fin i, fin o) =>
+     ([32] -> [32] -> [32] -> [32]) ->
+     [i][8] -> [o][i][8] -> [o][32] -> [o][32] -> [o][32] ->
+     [32] -> [32] -> [32] -> [32] -> [o][8]
+fc rq x w bias mult shift inOff outOff lo hi =
+  [ drop (clamp (rq (accum wc x inOff bc) mc sc + outOff) lo hi)
+  | wc <- w | bc <- bias | mc <- mult | sc <- shift ]
+
+// Preconditions, TFLite Micro's own: zero points in int8 range, activation
+// bounds ordered and within int8, and the shift range. `biasOk` keeps the
+// int32 accumulation from overflowing (signed overflow is undefined in C):
+// with |w| <= 128 and |x + offset| <= 255, the products of a few inputs stay
+// far below 2^30.
+offsetOk : [32] -> Bit
+offsetOk off = off >=$ (-128) /\ off <=$ 128
+
+boundsOk : [32] -> [32] -> Bit
+boundsOk lo hi = lo >=$ (-128) /\ hi <=$ 127 /\ lo <=$ hi
+
+biasOk : [32] -> Bit
+biasOk b = b >=$ (-(2 ^^ 30)) /\ b <=$ 2 ^^ 30
+
+// The requantization contract on each channel's accumulator (double or
+// single rounding), and no overflow when the output offset is added.
+addOk : [32] -> [32] -> Bit
+addOk a b = (sext a + sext b : [33]) == sext (a + b)
+
+channelOk : {i} (fin i) =>
+            ([32] -> [32] -> [32] -> Bit) -> ([32] -> [32] -> [32] -> [32]) ->
+            [i][8] -> [i][8] -> [32] -> [32] -> [32] -> [32] -> [32] -> Bit
+channelOk contract rq x w inOff b m s outOff =
+  biasOk b /\ shiftOk s /\ contract acc m s /\ addOk (rq acc m s) outOff
+  where acc = accum w x inOff b
+
+doubleContract : [32] -> [32] -> [32] -> Bit
+doubleContract x _ s = leftShiftFits x s
+
+singleContract : [32] -> [32] -> [32] -> Bit
+singleContract x m s = singleFits x m s

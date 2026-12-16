@@ -149,6 +149,21 @@ had worked hard to make fast:
   ((2x)(2M) = 4xM) stated in the trust base. Two deliberately broken
   variants confirm the split proof is not vacuous.
 
+## Whole kernels
+
+Requantization is one function. `proofs/kernels` proves whole fully-connected
+kernels: TFLM's reference `FullyConnectedPerChannel`, the benchmark's plain
+loop and its Xrq kernel, each in both rounding modes, equal to one Cryptol
+definition of the layer, covering accumulation, offsets, bias, requantization,
+clamp and the int8 store, for every input TFLM's preconditions allow. The
+proofs are compositional: inside each kernel's bitcode the requantization
+calls are first proved against their specifications, then those proved
+specifications stand in for the calls and stay uninterpreted in the solver,
+so the kernel proof is about the kernel's structure, not the multiplier
+again. The Xrq kernel proved is the same source the cores run (`bench/fc.h`).
+The shapes are fixed and small; this is a proof per shape, not for every
+layer size.
+
 ## A tool, not a one-off
 
 Everything above was first done by hand, one library at a time. `rqcheck`
@@ -248,9 +263,10 @@ exhaustive, so that claim is "not found elsewhere", not "first".
 - Simulation only. There is no FPGA build and no place and route: the
   sky130 area is from mapped cells and the OpenSTA timing uses a wire-load
   model, so neither is signoff, and there is no power figure.
-- The proofs cover requantization arithmetic. The rest of a kernel (loops,
-  addressing, accumulation) is checked by running it against TFLM's output,
-  not proved.
+- Whole kernels are proved only for the fully-connected kernels in
+  `proofs/kernels`, and only at fixed small shapes (the loops are unrolled).
+  The library proofs cover requantization; the rest of those kernels is not
+  proved.
 - The P extension results hold for draft v0.6, which may change.
 - The library proofs assume lane-wise functions and the one-lane reading of
   the intrinsics; both are stated in `proofs/libs`.
