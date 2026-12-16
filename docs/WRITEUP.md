@@ -161,8 +161,13 @@ calls are first proved against their specifications, then those proved
 specifications stand in for the calls and stay uninterpreted in the solver,
 so the kernel proof is about the kernel's structure, not the multiplier
 again. The Xrq kernel proved is the same source the cores run (`bench/fc.h`).
-The shapes are fixed and small; this is a proof per shape, not for every
-layer size.
+The same proof covers CMSIS-NN's `arm_fully_connected_s8`, unmodified, in
+both rounding modes, and it found undefined behaviour there: for shift -31,
+which TFLite Micro produces and CMSIS-NN documents as valid, its rounding
+divide computes `(1 << 31) - 1`, a signed overflow
+([CMSIS-NN#296](https://github.com/ARM-software/CMSIS-NN/issues/296)). The
+shapes are fixed and small; this is a proof per shape, not for every layer
+size.
 
 ## A tool, not a one-off
 

@@ -101,3 +101,74 @@ mulsr <- llvm_verify s (fn "9xrq_mulsrEjjj") [] false mulsr_spec z3;
 clip <- llvm_verify s (fn "8xrq_clipEjj") [] false (binary {{ rqClip }}) z3;
 llvm_verify s "kernel_fc" [mulsr, clip] false (fc_spec {{ xrqSingle }} {{ singleContract }}) tactic;
 print "K6 proved: benchmark Xrq kernel, single rounding == fc";
+
+// CMSIS-NN's arm_fully_connected_s8, unmodified (pure C path): one multiplier
+// and shift for the tensor, so it equals `fc` with every channel's the same,
+// which K1-K2 tie to TFLite Micro. Its requantization arm_nn_requantize is
+// first proved equal to TFLite Micro's (as xrqDouble / xrqSingle) for the
+// multipliers TFLite produces (not negative). For double rounding, shift -31
+// is left out: there arm_nn_divide_by_power_of_two computes (1 << 31) - 1, a
+// signed overflow (undefined behaviour in C), which SAW reports.
+let cmsis_spec rq contract shiftIn = do {
+  x <- llvm_fresh_var "x" (llvm_array n_in i8);
+  w <- llvm_fresh_var "w" (llvm_array n_out (llvm_array n_in i8));
+  b <- llvm_fresh_var "bias" (llvm_array n_out i32);
+  m <- llvm_fresh_var "mult" i32;
+  s <- llvm_fresh_var "shift" i32;
+  inOff <- llvm_fresh_var "inOff" i32;
+  outOff <- llvm_fresh_var "outOff" i32;
+  lo <- llvm_fresh_var "lo" i32;
+  hi <- llvm_fresh_var "hi" i32;
+  px <- llvm_alloc_readonly (llvm_array n_in i8);
+  llvm_points_to px (llvm_term x);
+  pw <- llvm_alloc_readonly (llvm_array n_w i8);
+  llvm_points_to pw (llvm_term {{ join w }});
+  pb <- llvm_alloc_readonly (llvm_array n_out i32);
+  llvm_points_to pb (llvm_term b);
+  po <- llvm_alloc (llvm_array n_out i8);
+  llvm_precond {{ m >=$ 0 /\ shiftIn s /\ offsetOk inOff /\ offsetOk outOff /\ boundsOk lo hi
+                  /\ and [ channelOk contract rq x wc inOff bc m s outOff
+                         | wc <- w | bc <- b ] }};
+  llvm_execute_func [px, pw, pb, llvm_term m, llvm_term s, llvm_term inOff,
+                     llvm_term outOff, llvm_term lo, llvm_term hi, po];
+  llvm_points_to po (llvm_term {{ fc rq x w b (repeat m) (repeat s) inOff outOff lo hi }});
+};
+let requantize_spec contract rq shiftIn = do {
+  x <- llvm_fresh_var "x" i32;
+  m <- llvm_fresh_var "m" i32;
+  s <- llvm_fresh_var "s" i32;
+  llvm_precond {{ m >=$ 0 /\ shiftIn s /\ shiftOk s /\ contract x m s }};
+  llvm_execute_func [llvm_term x, llvm_term m, llvm_term s];
+  llvm_return (llvm_term {{ rq x m s }});
+};
+// Double rounding, in two steps, as for the kernels: the helpers first
+// (doubling high multiply == rq.mulh for a multiplier that is not negative;
+// rounding divide == rq.rshr for exponents 0..30), then arm_nn_requantize.
+let dhm_spec = do {
+  a <- llvm_fresh_var "a" i32;
+  b <- llvm_fresh_var "b" i32;
+  llvm_precond {{ b >=$ 0 }};
+  llvm_execute_func [llvm_term a, llvm_term b];
+  llvm_return (llvm_term {{ rqMulh a b }});
+};
+let div_spec = do {
+  x <- llvm_fresh_var "x" i32;
+  e <- llvm_fresh_var "e" i32;
+  llvm_precond {{ e <=$ 30 /\ e >=$ 0 }};
+  llvm_execute_func [llvm_term x, llvm_term e];
+  llvm_return (llvm_term {{ rqRshr x e }});
+};
+d <- llvm_load_module "../../build/proofs/fc_cmsis_double.bc";
+dhm <- llvm_verify d "arm_nn_doubling_high_mult_no_sat" [] false dhm_spec z3;
+div <- llvm_verify d "arm_nn_divide_by_power_of_two" [] false div_spec z3;
+rq <- llvm_verify d "arm_nn_requantize" [dhm, div] false
+  (requantize_spec {{ doubleContract }} {{ xrqDouble }} {{ \s -> s != (-31 : [32]) }}) tactic;
+llvm_verify d "cmsis_fc" [rq] false
+  (cmsis_spec {{ xrqDouble }} {{ doubleContract }} {{ \s -> s != (-31 : [32]) }}) tactic;
+print "K7 proved: CMSIS-NN arm_fully_connected_s8, double rounding == fc (shift -30..30)";
+s <- llvm_load_module "../../build/proofs/fc_cmsis_single.bc";
+rq1 <- llvm_verify s "arm_nn_requantize" [] false
+  (requantize_spec {{ singleContract }} {{ xrqSingle }} {{ \(_ : [32]) -> True }}) z3;
+llvm_verify s "cmsis_fc" [rq1] false
+  (cmsis_spec {{ xrqSingle }} {{ singleContract }} {{ \(_ : [32]) -> True }}) tactic;
+print "K8 proved: CMSIS-NN arm_fully_connected_s8, single rounding == fc";

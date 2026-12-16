@@ -58,7 +58,7 @@ and this week's results of the libraries against TFLite Micro.
 | Both cores match the reference simulator | riscv-tests and project programs on both cores and Spike; random programs compared with Spike retirement by retirement, with functional coverage |
 | TFLite Micro = RVV, P v0.6 and Xrq sequences | SAW proofs on TFLite Micro's unmodified code compiled by clang, for every input in its contract (`proofs/requant`) |
 | Spike's Xrq extension, the Chisel Xrq datapath and the riscv-formal Xrq models = the Xrq specification | SAW proofs against one Cryptol specification, `proofs/requant/Xrq.cry` |
-| Whole fully-connected kernels (TFLite Micro's reference, the benchmark's loop and Xrq kernels) = one Cryptol specification | Compositional SAW proofs at fixed shapes, reusing the requantization proofs as overrides (`proofs/kernels`) |
+| Whole fully-connected kernels (TFLite Micro's reference, the benchmark's loop and Xrq kernels, CMSIS-NN's `arm_fully_connected_s8`) = one Cryptol specification | Compositional SAW proofs at fixed shapes, reusing the requantization proofs as overrides (`proofs/kernels`) |
 | Instruction models = Spike | every RVV model run against Spike on edge cases and random operands |
 | muRISCV-NN and NMSIS RVV requantization = TFLite Micro, or a counterexample | SAW proofs on the libraries' unmodified headers through a one-lane intrinsics shim; counterexamples replayed on Spike (`proofs/libs`) |
 | ESP-NN's ESP32-P4 fast paths (convolution, mul, add) = TFLite Micro | SAW proofs on the library's code, split at the product so the solver only sees linear arithmetic (`proofs/espnn`) |

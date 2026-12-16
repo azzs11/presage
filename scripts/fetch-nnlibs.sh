@@ -22,7 +22,10 @@ fetch() { # name url commit path
     echo "$1 $2 $(git -C "$d" rev-parse HEAD)" >>"$DIR/commits.txt"
     return
   fi
-  if [ -d "$d/.git" ] && [ "$(git -C "$d" rev-parse HEAD)" = "$3" ]; then return; fi
+  if [ -d "$d/.git" ] && [ "$(git -C "$d" rev-parse HEAD)" = "$3" ]; then
+    git -C "$d" sparse-checkout set $4
+    return
+  fi
   rm -rf "$d"
   git clone -q --filter=blob:none --no-checkout "$2" "$d"
   git -C "$d" sparse-checkout set $4
@@ -38,4 +41,4 @@ fetch nmsis https://github.com/Nuclei-Software/NMSIS \
 fetch esp-nn https://github.com/espressif/esp-nn \
   52d274223e3df576a56d97846bb851ad4cd43633 "include src"
 fetch cmsis-nn https://github.com/ARM-software/CMSIS-NN \
-  f71cc0028b81cfc68e9251368e0fc35d62cf15ff Include
+  f71cc0028b81cfc68e9251368e0fc35d62cf15ff "Include Source"
