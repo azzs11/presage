@@ -17,6 +17,9 @@ to be the more useful half.
 The long version, with what it found in other people's code and how it
 compares with related work, is [docs/WRITEUP.md](docs/WRITEUP.md).
 
+The project site, <https://azzs11.github.io/presage/>, has the pipeline view
+and this week's results of the libraries against TFLite Micro.
+
 ## What is here
 
 - **Two RV32I cores** sharing one decoder and datapath pieces: a single-cycle

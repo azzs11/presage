@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>presage</title>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;600;700&family=JetBrains+Mono:wght@400;600&display=swap">
+  <link rel="stylesheet" href="site.css">
+</head>
+<body>
+  <header>
+    <div class="wrap">
+      <h1>presage: requantization, proved</h1>
+      <p>A small RISC-V core in Chisel with instructions for int8 neural-network inference,
+        and machine-checked proofs that they compute exactly what TensorFlow Lite Micro computes.
+        The same proofs, pointed at other people's NN kernel libraries, return either a proof or
+        the exact input where the library goes wrong.</p>
+    </div>
+  </header>
+  <main>
+    <div class="wrap">
+      <div class="cards">
+        <a class="card" href="upstream/">
+          <h3>Libraries against TFLite Micro, this week</h3>
+          <p>Every week, the requantization code of CMSIS-NN, NMSIS, muRISCV-NN and ESP-NN is
+            proved against TensorFlow Lite Micro as both are on their default branches.</p>
+        </a>
+        <a class="card" href="pipeline/">
+          <h3>The pipeline, one cycle at a time</h3>
+          <p>Test programs going through the five-stage core, recorded from simulation and
+            checked against the core's retirement log.</p>
+        </a>
+        <a class="card" href="https://github.com/azzs11/presage">
+          <h3>Source, proofs and results</h3>
+          <p>The cores, the proofs, the benchmark and the write-up, with every number produced
+            by a script at a tagged commit.</p>
+        </a>
+      </div>
+    </div>
+  </main>
+  <footer><div class="wrap">Built from <a href="https://github.com/azzs11/presage/commit/@COMMIT@"><code>@SHORT@</code></a>.</div></footer>
+</body>
+</html>

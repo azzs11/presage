@@ -1,0 +1,41 @@
+:root {
+  color-scheme: light dark;
+  --peach: #F4BAA3;
+  --cream: #F4F0E2;
+  --light: #A6C8E2;
+  --mid: #619DC6;
+  --bg: light-dark(#F4F0E2, #0f1a23);
+  --band: light-dark(#A6C8E2, #17324a);
+  --panel: light-dark(#fffdf6, #142430);
+  --ink: light-dark(#14232f, #eef2f4);
+  --muted: light-dark(#4f5f6c, #a3b3bf);
+  --line: light-dark(#dcd3ba, #26394a);
+  --warn: light-dark(#c9694a, #F4BAA3);
+  --sans: "Instrument Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.6 var(--sans); }
+.wrap { max-width: 60rem; margin: 0 auto; padding: 0 1.25rem; }
+header { background: var(--band); padding: 2.5rem 0 2rem; }
+header h1 { margin: 0 0 .5rem; font-size: clamp(1.6rem, 3vw, 2.2rem); line-height: 1.2; }
+header p { margin: 0; max-width: 44rem; }
+main { padding: 2rem 0 3rem; }
+h2 { font-size: 1.15rem; margin: 2rem 0 .75rem; }
+a { color: light-dark(#2f6f9c, var(--light)); }
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: 1rem; }
+.card { display: block; background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+  padding: 1.1rem 1.2rem; text-decoration: none; color: inherit; border-top: 4px solid var(--mid); }
+.card:hover { border-top-color: var(--peach); }
+.card h3 { margin: 0 0 .35rem; font-size: 1.05rem; }
+.card p { margin: 0; color: var(--muted); font-size: .95rem; }
+table { width: 100%; border-collapse: collapse; background: var(--panel); border: 1px solid var(--line);
+  border-radius: 10px; overflow: hidden; font-size: .95rem; }
+th, td { text-align: left; padding: .6rem .8rem; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { background: light-dark(rgba(166, 200, 226, .35), rgba(166, 200, 226, .08)); font-weight: 600; }
+td code, p code { font-family: var(--mono); font-size: .88em; }
+.ok { color: light-dark(#2f6f9c, var(--light)); font-weight: 600; }
+.bad { color: var(--warn); font-weight: 600; }
+.changed { background: light-dark(rgba(244, 186, 163, .35), rgba(244, 186, 163, .12)); }
+.note { color: var(--muted); font-size: .92rem; }
+footer { border-top: 1px solid var(--line); padding: 1.25rem 0 2rem; color: var(--muted); font-size: .9rem; }
