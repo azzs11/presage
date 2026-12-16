@@ -225,6 +225,9 @@ RISC-V NN accelerators. The closest work, and how presage differs:
 | Pitchfork ([ASPLOS 2023](https://dspace.mit.edu/handle/1721.1/153625)) | Fixed-point IR for Halide with a `rounding_mul_shr` operation; lifting rules verified with Rosette; targets Arm, x86, Hexagon, with RISC-V discussed | Verifies lifting into its IR; lowering to target instructions is left as future work. No requantization reference, no hardware |
 | BOLT ([arXiv 2609.30651](https://arxiv.org/abs/2609.30651), Sep 2026) | Proves compiler-to-accelerator mappings equivalent for ML accelerators (FlexASR, HLSCNN) with Z3 | Accelerator numerics are uninterpreted functions, so rounding is not modelled |
 | Revolta ([arXiv 2612.14258](https://arxiv.org/abs/2612.14258), Dec 2026) | Verifies 841 GPU and accelerator ML kernels (PTX, AMD, Trainium) against mathematical specifications; found bugs in 111 | Floating-point kernels on GPU ISAs; no int8 requantization, no RISC-V |
+| SALTyRN ([arXiv 2612.01113](https://arxiv.org/abs/2612.01113), Dec 2026) | Translates Arm Neon kernels to RVV and checks each pair equivalent with SMT for a fixed shape and vector length; 35 XNNPACK kernels, including the int8 requantizing `qs8-vcvt` | Kernel against kernel, not against the framework's reference; trusts hand-written intrinsic models; no hardware |
+| Galois, AES extension to Piccolo ([CARRV 2018](https://carrv.github.io/2018/papers/CARRV_2018_paper_5.pdf)) | SAW proves a Bluespec AES unit on an RV32I core, and software AES, against one Cryptol specification | The same one-spec, hardware-and-software pattern, for cryptography; no ISA-level or riscv-formal check |
+| LePallas ([arXiv 2612.14168](https://arxiv.org/abs/2612.14168), Dec 2026) | Proves TPU Pallas kernels equivalent to JAX references in Lean | Floating-point kernels on TPU; no int8 requantization, no RISC-V |
 | LACE ([arXiv 2608.02915](https://arxiv.org/abs/2608.02915), Aug 2026) | Adds custom instructions to RISC-V cores and checks them with riscv-formal | Uses riscv-formal for custom instructions, as presage does; no link to a software reference |
 | RVXV, RISC-V Unified Database, CoreDSL | One description of an instruction generates a simulator, tests, docs or HLS | Generation, not proof against a framework's arithmetic |
 
@@ -242,8 +245,9 @@ exhaustive, so that claim is "not found elsewhere", not "first".
 
 ## Limits
 
-- Simulation only. There is no FPGA build and no timing; the cost numbers
-  are a cell-count proxy.
+- Simulation only. There is no FPGA build and no place and route: the
+  sky130 area is from mapped cells and the OpenSTA timing uses a wire-load
+  model, so neither is signoff, and there is no power figure.
 - The proofs cover requantization arithmetic. The rest of a kernel (loops,
   addressing, accumulation) is checked by running it against TFLM's output,
   not proved.
