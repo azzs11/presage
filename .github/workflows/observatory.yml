@@ -1,0 +1,59 @@
+name: Requantization upstream
+
+# Every week, NN libraries' requantization against TensorFlow Lite Micro as both
+# are now, next to the result at the pinned commits (scripts/observatory.sh).
+# A failing run means an upstream change changed a result; the summary says which.
+on:
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        case: [cmsis-nn-single, cmsis-nn-double, muriscv-nn-double, nmsis-double, esp-nn-double]
+        shifts: ["-31..-16", "-15..0", "1..15", "16..30"]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install clang
+        run: sudo apt-get update && sudo apt-get install -y clang
+      - name: Cache SAW
+        id: saw-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/saw
+          key: saw-1.6-ubuntu-24.04
+      - name: Install SAW
+        if: steps.saw-cache.outputs.cache-hit != 'true'
+        run: |
+          curl -sSLf -o /tmp/saw.tgz https://github.com/GaloisInc/saw-script/releases/download/v1.6/saw-1.6-ubuntu-24.04-X64-with-solvers.tar.gz
+          mkdir -p ~/saw && tar xzf /tmp/saw.tgz -C ~/saw --strip-components=1
+      - run: echo "$HOME/saw/bin" >> "$GITHUB_PATH"
+      - name: Check
+        run: scripts/observatory.sh ${{ matrix.case }} "${{ matrix.shifts }}"
+      - name: Keep results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: observatory-${{ matrix.case }}-${{ strategy.job-index }}
+          path: |
+            build/observatory/*.json
+            build/observatory/*.txt
+
+  report:
+    needs: check
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: observatory-*
+          path: results
+          merge-multiple: true
+      - name: Summary
+        run: python3 scripts/observatory-report.py results | tee -a "$GITHUB_STEP_SUMMARY"

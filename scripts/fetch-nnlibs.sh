@@ -1,10 +1,27 @@
 #!/usr/bin/env bash
 # Fetch the pinned NN library sources whose requantization is checked in
 # proofs/libs, proofs/espnn and the rqcheck examples.
+#   fetch-nnlibs.sh [dir] [head]
+# With "head", fetch each library's default branch as it is now instead of the
+# pinned commit (the proposed fix fork is skipped), and write the commits to
+# <dir>/commits.txt.
 set -euo pipefail
 DIR=${1:-build/nnlibs}
+MODE=${2:-pinned}
+case $MODE in pinned|head) ;; *) echo "usage: fetch-nnlibs.sh [dir] [head]" >&2; exit 2 ;; esac
+mkdir -p "$DIR"
+[ "$MODE" = pinned ] || : >"$DIR/commits.txt"
 fetch() { # name url commit path
   local d="$DIR/$1"
+  if [ "$MODE" = head ]; then
+    case $2 in */azzs11/*) return ;; esac
+    rm -rf "$d"
+    git clone -q --filter=blob:none --no-checkout "$2" "$d"
+    git -C "$d" sparse-checkout set $4
+    git -C "$d" checkout -q
+    echo "$1 $2 $(git -C "$d" rev-parse HEAD)" >>"$DIR/commits.txt"
+    return
+  fi
   if [ -d "$d/.git" ] && [ "$(git -C "$d" rev-parse HEAD)" = "$3" ]; then return; fi
   rm -rf "$d"
   git clone -q --filter=blob:none --no-checkout "$2" "$d"

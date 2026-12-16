@@ -59,6 +59,7 @@ compares with related work, is [docs/WRITEUP.md](docs/WRITEUP.md).
 | muRISCV-NN and NMSIS RVV requantization = TFLite Micro, or a counterexample | SAW proofs on the libraries' unmodified headers through a one-lane intrinsics shim; counterexamples replayed on Spike (`proofs/libs`) |
 | ESP-NN's ESP32-P4 fast paths (convolution, mul, add) = TFLite Micro | SAW proofs on the library's code, split at the product so the solver only sees linear arithmetic (`proofs/espnn`) |
 | rqcheck gives the right answer | known answers on CMSIS-NN, muRISCV-NN (bug and fix) and NMSIS (`tools/rqcheck/test.sh`) |
+| The libraries still equal TFLite Micro as both change | every week, rqcheck on each library's and TFLite Micro's default branch over the whole shift range, against the result at the pinned commits (`scripts/observatory.sh`, workflow "Requantization upstream") |
 | The M, Xrq and M+Xrq cores match Spike with the same extensions | riscv-tests rv32um, Xrq programs, and random programs mixing the extensions into RV32I, retirement by retirement (`ExtensionSpec`) |
 
 See `proofs/requant/README.md` for the lemmas, the counterexamples the
@@ -95,6 +96,7 @@ proofs/requant/run.sh            # the requantization proofs
 proofs/libs/run.sh               # muRISCV-NN and NMSIS requantization
 proofs/espnn/run.sh              # ESP-NN fast paths
 tools/rqcheck/test.sh            # rqcheck on code with known answers
+scripts/observatory.sh nmsis-double -2..2   # one weekly upstream check
 bench/run.sh                     # benchmark (also needs uv, clang, yosys)
 ```
 

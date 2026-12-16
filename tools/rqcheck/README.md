@@ -38,6 +38,7 @@ cmsis-nn.c: rq against TensorFlow Lite Micro, double rounding
 | `--solver` | `z3` (default), `yices` or `bitwuzla` |
 | `-I`, `-D` | passed to clang |
 | `--keep DIR` | keep the bitcode, the generated SAW script and its log |
+| `--tflm DIR` | use these TensorFlow Lite Micro sources as the reference instead of the pinned commit |
 
 Exit status: 0 proved for every input in TFLite Micro's contract; 3 proved
 for every multiplier TFLite produces (`m >= 0`) but not for negative ones;

@@ -20,12 +20,14 @@ around the code to check; options:
   --shifts A..B        shifts to check (default -31..30, TFLite Micro's range)
   -I DIR, -D DEF       passed to clang
   --keep DIR           keep the work directory here
+  --tflm DIR           TFLite Micro sources to use as the reference (default:
+                       the pinned commit, fetched to build/tflm)
 EOF
   exit 2
 }
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
-FN=rq ROUNDING=double RVV=0 SOLVER=z3 LO=-31 HI=30 KEEP= SRC=
+FN=rq ROUNDING=double RVV=0 SOLVER=z3 LO=-31 HI=30 KEEP= SRC= TFLM=
 CFLAGS=()
 while [ $# -gt 0 ]; do
   case $1 in
@@ -35,6 +37,7 @@ while [ $# -gt 0 ]; do
     --solver) SOLVER=$2; shift 2 ;;
     --shifts) LO=${2%..*}; HI=${2#*..}; shift 2 ;;
     --keep) KEEP=$2; shift 2 ;;
+    --tflm) TFLM=$(cd "$2" && pwd); shift 2 ;;
     -I|-D) CFLAGS+=("$1$2"); shift 2 ;;
     -I*|-D*) CFLAGS+=("$1"); shift ;;
     -h|--help) usage ;;
@@ -54,11 +57,15 @@ done
 if [ -n "$KEEP" ]; then W=$KEEP; mkdir -p "$W"; else W=$(mktemp -d); trap 'rm -rf "$W"' EXIT; fi
 W=$(cd "$W" && pwd)
 
-# The reference: TFLite Micro's own code, unmodified, at the pinned commit.
-"$ROOT/scripts/fetch-tflm.sh" "$ROOT/build/tflm" >&2
+# The reference: TFLite Micro's own code, unmodified, at the pinned commit
+# unless --tflm names another tree.
+if [ -z "$TFLM" ]; then
+  "$ROOT/scripts/fetch-tflm.sh" "$ROOT/build/tflm" >&2
+  TFLM=$ROOT/build/tflm
+fi
 REFDEF=
 [ "$ROUNDING" = single ] && REFDEF=-DTFLITE_SINGLE_ROUNDING=1
-clang++ -std=c++17 -O1 -DNDEBUG $REFDEF -I "$ROOT/build/tflm" -emit-llvm -c \
+clang++ -std=c++17 -O1 -DNDEBUG $REFDEF -I "$TFLM" -emit-llvm -c \
   "$ROOT/proofs/requant/tflm.cc" -o "$W/tflm.bc"
 
 VARIANTS=()
