@@ -16,8 +16,11 @@ import chisel3.util._
   * time. The instruction models (formal/insns) make the same replacement under that define, so the
   * riscv-formal checks then cover decode, operands, rqshift and writeback; the arithmetic with the
   * real product is proved separately (proofs/requant/impl.saw, H1-H4 and M1-M4).
+  *
+  * Without `withMul` the unit has no multiplier and computes only rq.rshr and rq.clip: the
+  * multiplies are then in IterMulDivUnit.
   */
-class XrqUnit(altops: Boolean = false) extends Module {
+class XrqUnit(altops: Boolean = false, withMul: Boolean = true) extends Module {
   val io = IO(new Bundle {
     val op = Input(UInt(3.W)) // funct3
     val a = Input(UInt(32.W))
@@ -31,7 +34,9 @@ class XrqUnit(altops: Boolean = false) extends Module {
   val a = io.a.asSInt
   val b = io.b.asSInt
   val prod = // 64 bits, shared by rq.mulh and rq.mulsr
-    if (altops) (Cat(io.a, io.b) ^ "h5ca1ab1e0ddba115".U(64.W)).asSInt else a * b
+    if (!withMul) 0.S(64.W)
+    else if (altops) (Cat(io.a, io.b) ^ "h5ca1ab1e0ddba115".U(64.W)).asSInt
+    else a * b
 
   // rq.mulh
   val mulhSat = io.a === Min && io.b === Min

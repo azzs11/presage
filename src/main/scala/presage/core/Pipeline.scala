@@ -53,6 +53,9 @@ class MemWb(xrq: Boolean) extends Bundle {
   *     every younger instruction. Nothing architectural changes before MEM.
   *   - With Xrq, rq.mulsr reads rqshift in EX. It waits in ID while a CSR instruction is in EX, so
   *     that instruction has committed by the time rq.mulsr reads.
+  *   - With an iterative multiply/divide unit (CoreConfig.iterative), an M instruction or Xrq
+  *     multiply holds EX until the unit is done: IF and ID wait and MEM receives bubbles. A trap or
+  *     mret in MEM squashes it like any younger instruction.
   */
 class PipelinedCore(cfg: CoreConfig = CoreConfig()) extends CoreModule {
   val io = IO(new CoreIO(cfg))
@@ -71,19 +74,20 @@ class PipelinedCore(cfg: CoreConfig = CoreConfig()) extends CoreModule {
   val exRedirect = Wire(Bool())
   val exTarget = Wire(UInt(32.W))
   val stall = Wire(Bool())
+  val exBusy = Wire(Bool()) // EX holds a multi-cycle instruction
 
   // ---------------- IF ----------------
   val pc = RegInit(CoreParams.ResetVector.U(32.W))
   val pcNext = MuxCase(
     pc + 4.U,
-    Seq(memRedirect -> memTarget, exRedirect -> exTarget, stall -> pc)
+    Seq(memRedirect -> memTarget, exRedirect -> exTarget, (stall || exBusy) -> pc)
   )
   pc := pcNext
   io.imem.addr := Mux(reset.asBool, CoreParams.ResetVector.U, pcNext)
 
   when(memRedirect || exRedirect) {
     ifid.valid := false.B
-  }.elsewhen(!stall) {
+  }.elsewhen(!stall && !exBusy) {
     ifid.valid := true.B
     ifid.pc := pc
     ifid.inst := io.imem.data
@@ -109,7 +113,11 @@ class PipelinedCore(cfg: CoreConfig = CoreConfig()) extends CoreModule {
   val csrStall = idMulsr && idex.valid && idex.ctrl(Csr)
   stall := ifid.valid && (useStall || csrStall)
 
-  when(memRedirect || exRedirect || stall) {
+  when(memRedirect) {
+    idex.valid := false.B
+  }.elsewhen(exBusy) {
+    // EX keeps its instruction (and its forwarded operands, below)
+  }.elsewhen(exRedirect || stall) {
     idex.valid := false.B
   }.otherwise {
     idex.valid := ifid.valid
@@ -135,8 +143,16 @@ class PipelinedCore(cfg: CoreConfig = CoreConfig()) extends CoreModule {
   )
   val exRs1 = forward(exRs1Addr, idex.rs1)
   val exRs2 = forward(exRs2Addr, idex.rs2)
+  // While EX waits, the stages its operands were forwarded from drain; keep the forwarded values,
+  // which RVFI reports when the instruction retires.
+  when(exBusy) {
+    idex.rs1 := exRs1
+    idex.rs2 := exRs2
+  }
 
   val ex = Module(new Execute(cfg))
+  ex.io.valid := idex.valid
+  ex.io.kill := memRedirect
   ex.io.pc := idex.pc
   ex.io.inst := idex.inst
   ex.io.imm := idex.imm
@@ -145,11 +161,12 @@ class PipelinedCore(cfg: CoreConfig = CoreConfig()) extends CoreModule {
   ex.io.ctrl := idex.ctrl
   ex.io.rqshift := csr.io.rqshift
 
+  exBusy := idex.valid && ex.io.busy && !memRedirect
   exRedirect := idex.valid && ex.io.redirect && !memRedirect
   exTarget := ex.io.target
   io.dmem.raddr := ex.io.alu
 
-  exmem.valid := idex.valid && !memRedirect
+  exmem.valid := idex.valid && !memRedirect && !exBusy
   exmem.pc := idex.pc
   exmem.inst := idex.inst
   exmem.ctrl := idex.ctrl

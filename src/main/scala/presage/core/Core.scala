@@ -4,7 +4,12 @@ import chisel3._
 import chisel3.util._
 import presage.core.Fields._
 
-/** Single-cycle RV32I core with machine-mode traps. Needs combinational-read memory. */
+/** Single-cycle RV32I core with machine-mode traps. Needs combinational-read memory.
+  *
+  * With an iterative multiply/divide unit (CoreConfig.iterative), an M instruction or Xrq multiply
+  * takes several cycles: the core holds its PC and the fetched instruction word, and retires the
+  * instruction in the cycle the unit finishes.
+  */
 class SingleCycleCore(cfg: CoreConfig = CoreConfig()) extends CoreModule {
   require(!cfg.trace, "only the pipelined core has a trace port")
   val io = IO(new CoreIO(cfg))
@@ -17,6 +22,14 @@ class SingleCycleCore(cfg: CoreConfig = CoreConfig()) extends CoreModule {
 
   io.imem <> fetch.io.imem
   dec.io.in := fetch.io.out
+  // While a multi-cycle instruction waits, keep its word rather than refetching it.
+  val busy = Wire(Bool())
+  if (cfg.multiCycle) {
+    val held = RegNext(busy, false.B)
+    val heldInst = Reg(UInt(32.W))
+    when(held)(dec.io.in.inst := heldInst)
+    heldInst := dec.io.in.inst
+  }
   rf.io.rs1 := dec.io.rs1Addr
   rf.io.rs2 := dec.io.rs2Addr
   dec.io.rs1Data := rf.io.rd1
@@ -28,6 +41,8 @@ class SingleCycleCore(cfg: CoreConfig = CoreConfig()) extends CoreModule {
   val funct3 = inst(14, 12)
   val size = funct3(1, 0)
 
+  ex.io.valid := true.B
+  ex.io.kill := false.B
   ex.io.pc := d.pc
   ex.io.inst := inst
   ex.io.imm := d.imm
@@ -82,7 +97,8 @@ class SingleCycleCore(cfg: CoreConfig = CoreConfig()) extends CoreModule {
     Seq(Wb.Mem.U -> loadData, Wb.Pc4.U -> (d.pc + 4.U), Wb.Csr.U -> csr.io.rdata)
   )
   val rd = inst(11, 7)
-  val wen = c(RegWrite) && !trap && rd =/= 0.U
+  busy := ex.io.busy // long instructions never trap
+  val wen = c(RegWrite) && !trap && rd =/= 0.U && !busy
   rf.io.wen := wen
   rf.io.rd := rd
   rf.io.wdata := wdata
@@ -91,13 +107,13 @@ class SingleCycleCore(cfg: CoreConfig = CoreConfig()) extends CoreModule {
     d.pc + 4.U,
     Seq(trap -> csr.io.mtvec, c(Mret) -> csr.io.mepc, ex.io.redirect -> ex.io.target)
   )
-  fetch.io.next := next
+  fetch.io.next := Mux(busy, d.pc, next)
 
   // Retirement: one instruction per cycle
   val order = RegInit(0.U(64.W))
-  order := order + 1.U
+  when(!busy)(order := order + 1.U)
   val r = io.rvfi
-  r.valid := true.B
+  r.valid := !busy
   r.order := order
   r.insn := inst
   r.trap := trap

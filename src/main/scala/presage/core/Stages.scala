@@ -20,13 +20,24 @@ object CoreParams {
   * @param trace
   *   a port showing every pipeline stage each cycle, for the web view (pipelined core only); off,
   *   it changes nothing in the generated hardware
+  * @param iterative
+  *   M instructions and the Xrq multiplies in IterMulDivUnit, which holds the instruction in EX
+  *   until done; otherwise in the combinational MulDivUnit and XrqUnit
   */
 final case class CoreConfig(
     m: Boolean = false,
     xrq: Boolean = false,
     altops: Boolean = false,
-    trace: Boolean = false
-)
+    trace: Boolean = false,
+    iterative: Option[IterParams] = None
+) {
+
+  /** Whether any instruction can take more than one cycle in EX. */
+  def multiCycle: Boolean = iterative.isDefined && (m || xrq)
+}
+
+/** IterMulDivUnit's bits of multiplier and quotient per cycle. */
+final case class IterParams(mulBits: Int, divBits: Int)
 
 /** One pipeline stage's contents in a cycle. */
 class StageSlot extends Bundle {
@@ -205,6 +216,8 @@ class Decode(cfg: CoreConfig = CoreConfig()) extends Module {
 /** ALU, branch condition and jump target for one instruction, given its operand values. */
 class Execute(cfg: CoreConfig = CoreConfig()) extends Module {
   val io = IO(new Bundle {
+    val valid = Input(Bool()) // an instruction is in EX
+    val kill = Input(Bool()) // it is being squashed
     val pc = Input(UInt(32.W))
     val inst = Input(UInt(32.W))
     val imm = Input(UInt(32.W))
@@ -214,6 +227,7 @@ class Execute(cfg: CoreConfig = CoreConfig()) extends Module {
     val rqshift = Input(UInt(32.W))
     val alu = Output(UInt(32.W)) // address for loads and stores
     val result = Output(UInt(32.W)) // value for rd, unless a load, CSR read or jump
+    val busy = Output(Bool()) // the instruction needs more cycles in EX
     val redirect = Output(Bool())
     val target = Output(UInt(32.W))
     val misaligned = Output(Bool())
@@ -232,20 +246,36 @@ class Execute(cfg: CoreConfig = CoreConfig()) extends Module {
   val taken = c(Jal) || c(Jalr) || (c(Branch) && br.io.taken)
   io.alu := alu.io.out
   io.result := alu.io.out
+  io.busy := false.B
+  val funct3 = io.inst(14, 12)
   if (cfg.xrq) {
-    val rq = Module(new XrqUnit(cfg.altops))
-    rq.io.op := io.inst(14, 12)
+    val rq = Module(new XrqUnit(cfg.altops, withMul = !cfg.multiCycle))
+    rq.io.op := funct3
     rq.io.a := io.rs1
     rq.io.b := io.rs2
     rq.io.rqshift := io.rqshift
     when(c(IsXrq))(io.result := rq.io.out)
   }
-  if (cfg.m) {
+  if (cfg.m && !cfg.multiCycle) {
     val md = Module(new MulDivUnit(cfg.altops))
-    md.io.op := io.inst(14, 12)
+    md.io.op := funct3
     md.io.a := io.rs1
     md.io.b := io.rs2
     when(c(IsMulDiv))(io.result := md.io.out)
+  }
+  cfg.iterative.filter(_ => cfg.multiCycle).foreach { p =>
+    val unit = Module(new IterMulDivUnit(p.mulBits, p.divBits, cfg.altops))
+    val xrqMul = c(IsXrq) && (funct3 === Xrq.Op.Mulh.U || funct3 === Xrq.Op.Mulsr.U)
+    val long = io.valid && (xrqMul || (if (cfg.m) c(IsMulDiv) else false.B))
+    unit.io.req := long
+    unit.io.xrq := c(IsXrq)
+    unit.io.op := funct3
+    unit.io.a := io.rs1
+    unit.io.b := io.rs2
+    unit.io.rqshift := io.rqshift
+    unit.io.kill := io.kill
+    io.busy := long && !unit.io.done
+    when(long)(io.result := unit.io.out)
   }
   io.target := Mux(c(Jalr), Cat(alu.io.out(31, 1), 0.U(1.W)), io.pc + io.imm)
   io.misaligned := taken && io.target(1, 0) =/= 0.U

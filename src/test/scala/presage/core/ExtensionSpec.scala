@@ -6,7 +6,8 @@ import chisel3.simulator.scalatest.ChiselSim
 import org.scalatest.freespec.AnyFreeSpec
 import presage.sim.{Commit, Coverage, Elf, RandomProgram, SocRunner, Toolchain}
 
-/** The cores built with M, with Xrq and with both, against Spike with the same extensions.
+/** The cores built with M, with Xrq and with both, with the combinational and the iterative
+  * multiply/divide unit, against Spike with the same extensions.
   *
   * For each configuration:
   *   - Directed programs (riscv-tests rv32um for M, programs/xrq for Xrq) must pass on both cores
@@ -27,7 +28,12 @@ class ExtensionSpec extends AnyFreeSpec with ChiselSim {
   private val Configs = Seq(
     "m" -> CoreConfig(m = true),
     "xrq" -> CoreConfig(xrq = true),
-    "m-xrq" -> CoreConfig(m = true, xrq = true)
+    "m-xrq" -> CoreConfig(m = true, xrq = true),
+    // The iterative multiply/divide unit at its slowest, a middle and its fastest setting
+    "m-iter1" -> CoreConfig(m = true, iterative = Some(IterParams(1, 1))),
+    "xrq-iter4" -> CoreConfig(xrq = true, iterative = Some(IterParams(4, 4))),
+    "m-xrq-iter8" -> CoreConfig(m = true, xrq = true, iterative = Some(IterParams(8, 2))),
+    "m-xrq-iter32" -> CoreConfig(m = true, xrq = true, iterative = Some(IterParams(32, 32)))
   )
 
   private val seeds: Seq[Long] = {
