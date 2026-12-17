@@ -183,6 +183,60 @@ readings of mask-agnostic lanes, and checks either rounding mode. Its CI
 test runs it on code whose answers are known: CMSIS-NN in both modes, the
 muRISCV-NN bug and its fix, and NMSIS.
 
+## Checking the pipeline itself
+
+riscv-formal checks the contract at the retirement port: each instruction
+does what the ISA says. It does not say why, so a pipeline that got the
+right answer through a lucky path would pass. presage also states the
+mechanisms as SystemVerilog assertions and proves them with SymbiYosys
+(`formal/sva`):
+
+- after a trap or mret the three younger stages are empty;
+- after a taken branch IF/ID and ID/EX are empty;
+- a load-use stall holds the fetch PC and IF/ID and sends a bubble into EX;
+- a multi-cycle multiply holds EX and everything behind it;
+- no instruction in EX reads a register that a load in MEM is still
+  producing;
+- `rq.mulsr` never reads rqshift while a CSR write is in flight;
+- forwarding takes the youngest producer;
+- memory is written only by a store that does not trap;
+- retirements are numbered without gaps;
+- the pipeline never stops retiring.
+
+Open-source Yosys cannot read `bind` or SVA sequences, so the assertions
+are immediate ones with `$past`. They watch the core through its trace
+port, which the forwarding mux and the trace now share. The checker decodes
+instructions itself, so a bug in the core's decoder cannot hide behind it.
+
+The proofs use PDR, not a bounded depth, so the properties hold in every
+reachable state. Each property's trigger is also covered, and the
+no-deadlock bound is tight. On RV32I a retirement comes at most 4 cycles
+after the last (the refill after a trap); with the 8-bit iterative unit it
+is 9, the refill plus the 5 cycles a multiply holds EX. Neither bound
+proves at one less. The iterative unit gets its own properties: it answers
+in exactly the cycle its contract states, and never in the cycle of a kill.
+
+A proof that cannot fail shows nothing, so `scripts/sva-mutants.sh` breaks
+the RTL eight ways. It removes the interlock, loses the flush, cuts
+forwarding, lets a trapping store write, and slows, speeds up or mis-kills
+the unit. Bounded model checking from reset must find each bug, and the
+script reports which property caught it. All eight are caught, each by
+the property written for it.
+
+The same core also runs outside Chisel's simulator, under cocotb on
+Verilator (`tb/cocotb`). The memory and the reference model are written
+again in Python:
+
+- The iterative unit takes random M and Xrq requests: operands biased to
+  corner values, random gaps and kills, and operands scrambled after the
+  unit has latched them. It is checked against a Python reference written
+  from the M specification and the Cryptol one, until 57 coverage bins are
+  hit.
+- The core runs 60 test programs and riscv-tests on a Python model of the
+  block RAM. A Python scoreboard with its own register file and memory
+  checks every one of the 17,969 retirements. The cycle counts equal
+  ChiselSim's, program by program.
+
 ## What it costs, and what it buys
 
 The benchmark runs a 64-32-10 int8 MLP on scikit-learn's 8x8 digits, with
@@ -310,6 +364,11 @@ exhaustive, so that claim is "not found elsewhere", not "first".
 - The ESP-NN proofs transcribe the kernels' inline assembly, take the
   ESP32-P4 vector instructions' semantics from the code's comments, and
   rely on three ring identities checked by hand (`proofs/espnn`).
+- The pipeline properties see the core through its trace port, not every
+  internal register, and the checker's decode claims legality only for the
+  encodings it lists. The cores under those proofs are built with
+  riscv-formal's alternative arithmetic, as the riscv-formal runs are: the
+  properties are about control, and the arithmetic is covered elsewhere.
 - riscv-formal checks are bounded model checks to the configured depth, as
   usual for riscv-formal.
 

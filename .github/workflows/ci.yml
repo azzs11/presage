@@ -64,6 +64,38 @@ jobs:
       - name: riscv-formal
         run: scripts/formal.sh ${{ matrix.core }} "$(nproc)"
 
+  sva-cocotb:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: sbt
+      - uses: sbt/setup-sbt@v1
+      - uses: astral-sh/setup-uv@v6
+      - name: Install RISC-V compiler
+        run: sudo apt-get update && sudo apt-get install -y gcc-riscv64-unknown-elf
+      - name: Cache OSS CAD Suite
+        id: oss-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/oss-cad-suite
+          key: oss-cad-suite-linux-x64-20261213
+      - name: Install OSS CAD Suite
+        if: steps.oss-cache.outputs.cache-hit != 'true'
+        run: |
+          curl -sSLf -o /tmp/oss.tgz https://github.com/YosysHQ/oss-cad-suite-build/releases/download/2026-12-13/oss-cad-suite-linux-x64-20261213.tgz
+          tar xzf /tmp/oss.tgz -C ~
+      - run: echo "$HOME/oss-cad-suite/bin" >> "$GITHUB_PATH"
+      - name: Pipeline properties (SymbiYosys)
+        run: scripts/sva.sh
+      - name: Properties catch injected bugs
+        run: scripts/sva-mutants.sh
+      - name: cocotb testbenches
+        run: scripts/cocotb.sh
+
   requant-proofs:
     runs-on: ubuntu-24.04
     steps:

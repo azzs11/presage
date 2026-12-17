@@ -65,6 +65,10 @@ and this week's results of the libraries against TFLite Micro.
 | rqcheck gives the right answer | known answers on CMSIS-NN, muRISCV-NN (bug and fix) and NMSIS (`tools/rqcheck/test.sh`) |
 | The libraries still equal TFLite Micro as both change | every week, rqcheck on each library's and TFLite Micro's default branch over the whole shift range, against the result at the pinned commits (`scripts/observatory.sh`, workflow "Requantization upstream") |
 | The M, Xrq and M+Xrq cores match Spike with the same extensions | riscv-tests rv32um, Xrq programs, and random programs mixing the extensions into RV32I, retirement by retirement (`ExtensionSpec`) |
+| The pipeline's mechanisms work: flushes, load-use and CSR interlocks, the hold of a multi-cycle instruction, forwarding priority, stores, retirement order, and no deadlock (at most 4 cycles between retirements on RV32I, 9 with the 8-bit iterative unit, both bounds reached) | SystemVerilog assertions on the core's trace port, with the checker's own instruction decode, proved for every reachable state with SymbiYosys (PDR); every property's trigger is covered (`formal/sva`, `scripts/sva.sh`) |
+| The iterative unit answers in exactly the cycles its contract states, and never after a kill | the same, on the unit alone |
+| Those properties catch real bugs | eight injected RTL bugs (interlock removed, flush lost, forwarding cut, trapping store, wrong latency, ...), each found by bounded model checking from reset and named by the property it breaks (`scripts/sva-mutants.sh`) |
+| The unit and the core work outside Chisel's own simulator | cocotb on Verilator (`tb/cocotb`, `scripts/cocotb.sh`): the iterative unit against a Python reference of M and Xrq with random operands, timing and kills, closing 57 coverage bins; the M+Xrq core running 60 programs on a Python memory model, every retirement checked by a Python scoreboard, cycle counts equal to ChiselSim's |
 
 See `proofs/requant/README.md` for the lemmas, the counterexamples the
 solver finds (for example where plain `vssra` misses TFLite Micro's
@@ -78,6 +82,8 @@ rounding), and the trust base.
 | `src/test/scala/presage` | unit tests, program and differential tests, coverage |
 | `programs` | self-checking assembly test programs |
 | `formal` | riscv-formal wrapper, configuration, Xrq instruction models, patch |
+| `formal/sva` | pipeline and iterative-unit properties, SymbiYosys configuration |
+| `tb/cocotb` | cocotb testbenches, Python reference and scoreboard |
 | `proofs/requant` | Cryptol models and SAW proofs |
 | `proofs/kernels` | whole fully-connected kernels against TFLite Micro |
 | `proofs/libs` | the same proofs on RISC-V NN libraries' requantization |
@@ -97,6 +103,9 @@ for the proofs.
 ```
 sbt test                         # unit, program, differential and Xrq tests
 scripts/formal.sh pipelined      # riscv-formal on a core (also single, *-xrq)
+scripts/sva.sh                   # pipeline and unit properties (SymbiYosys)
+scripts/sva-mutants.sh           # injected bugs the properties must catch
+scripts/cocotb.sh                # cocotb testbenches (also needs uv)
 proofs/requant/run.sh            # the requantization proofs
 proofs/kernels/run.sh            # whole fully-connected kernels
 proofs/libs/run.sh               # muRISCV-NN and NMSIS requantization
