@@ -1,0 +1,26 @@
+[tasks]
+prove
+cover
+bmc
+
+[options]
+prove: mode prove
+prove: depth @DEPTH@
+cover: mode cover
+cover: depth @COVER_DEPTH@
+bmc: mode bmc
+bmc: depth @COVER_DEPTH@
+
+[engines]
+prove: abc pdr
+cover: smtbmc bitwuzla
+bmc: smtbmc bitwuzla
+
+[script]
+read_verilog -sv -formal @DEFINES@ @PROPS@.sv
+read_verilog -sv @RTL@
+prep -top @PROPS@
+
+[files]
+@PROPS@.sv
+@FILES@

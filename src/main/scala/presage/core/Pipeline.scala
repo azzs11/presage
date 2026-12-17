@@ -134,15 +134,16 @@ class PipelinedCore(cfg: CoreConfig = CoreConfig()) extends CoreModule {
   val exRs2Addr = idex.inst(24, 20)
   val memRd = exmem.inst(11, 7)
   val memFwdOk = exmem.valid && exmem.ctrl(RegWrite) && !exmem.ctrl(MemRead) && !exmem.ctrl(Csr)
-  private def forward(addr: UInt, value: UInt): UInt = MuxCase(
-    value,
-    Seq(
-      (addr =/= 0.U && memFwdOk && memRd === addr) -> exmem.result,
-      (addr =/= 0.U && memwb.wen && memwb.rd === addr) -> memwb.wdata
-    )
-  )
-  val exRs1 = forward(exRs1Addr, idex.rs1)
-  val exRs2 = forward(exRs2Addr, idex.rs2)
+  // Forwarding selects: from EX/MEM (the younger producer) first, then MEM/WB. The trace port
+  // reports these same signals.
+  private def fromMem(addr: UInt) = addr =/= 0.U && memFwdOk && memRd === addr
+  private def fromWb(addr: UInt) = addr =/= 0.U && memwb.wen && memwb.rd === addr
+  val rs1FromMem = fromMem(exRs1Addr)
+  val rs1FromWb = fromWb(exRs1Addr)
+  val rs2FromMem = fromMem(exRs2Addr)
+  val rs2FromWb = fromWb(exRs2Addr)
+  val exRs1 = Mux(rs1FromMem, exmem.result, Mux(rs1FromWb, memwb.wdata, idex.rs1))
+  val exRs2 = Mux(rs2FromMem, exmem.result, Mux(rs2FromWb, memwb.wdata, idex.rs2))
   // While EX waits, the stages its operands were forwarded from drain; keep the forwarded values,
   // which RVFI reports when the instruction retires.
   when(exBusy) {
@@ -294,13 +295,10 @@ class PipelinedCore(cfg: CoreConfig = CoreConfig()) extends CoreModule {
     t.exRedirect := exRedirect
     t.memRedirect := memRedirect
     t.trap := trap
-    def source(addr: UInt, used: Bool): UInt =
-      Mux(
-        !idex.valid || !used || addr === 0.U,
-        0.U,
-        Mux(memFwdOk && memRd === addr, 1.U, Mux(memwb.wen && memwb.rd === addr, 2.U, 0.U))
-      )
-    t.fwdRs1 := source(exRs1Addr, idex.ctrl(UsesRs1))
-    t.fwdRs2 := source(exRs2Addr, idex.ctrl(UsesRs2))
+    def source(used: Bool, mem: Bool, wb: Bool): UInt =
+      Mux(!idex.valid || !used, 0.U, Mux(mem, 1.U, Mux(wb, 2.U, 0.U)))
+    t.fwdRs1 := source(idex.ctrl(UsesRs1), rs1FromMem, rs1FromWb)
+    t.fwdRs2 := source(idex.ctrl(UsesRs2), rs2FromMem, rs2FromWb)
+    t.exBusy := exBusy
   }
 }

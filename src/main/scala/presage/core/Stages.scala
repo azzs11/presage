@@ -49,6 +49,7 @@ class StageSlot extends Bundle {
 /** The pipelined core's state in one cycle, for tracing. `fetch` holds the instruction word that
   * arrives this cycle; a redirect squashes fetch and decode (exRedirect) or also execute
   * (memRedirect, a trap or mret). Forwarding sources: 0 register file, 1 EX/MEM, 2 MEM/WB.
+  * `exBusy`: EX holds a multi-cycle instruction (the iterative unit) this cycle.
   */
 class PipeTrace extends Bundle {
   val fetch = new StageSlot
@@ -62,6 +63,7 @@ class PipeTrace extends Bundle {
   val trap = Bool()
   val fwdRs1 = UInt(2.W)
   val fwdRs2 = UInt(2.W)
+  val exBusy = Bool()
 }
 
 class InstPort extends Bundle {

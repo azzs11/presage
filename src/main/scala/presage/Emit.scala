@@ -1,14 +1,22 @@
 package presage
 
 import circt.stage.ChiselStage
-import presage.core.{CoreConfig, IterParams, PipelinedCore, SingleCycleCore, XrqUnit}
+import presage.core.{
+  CoreConfig,
+  IterMulDivUnit,
+  IterParams,
+  PipelinedCore,
+  SingleCycleCore,
+  XrqUnit
+}
 
 /** Writes a core as plain SystemVerilog that Yosys can read, for formal verification.
   *
-  * Usage: Emit <single|pipelined|xrq-unit> <output-dir> [m] [xrq] [altops] [iter=<mul>/<div>]
+  * Usage: Emit <single|pipelined|xrq-unit|iter-unit> <output-dir> [m] [xrq] [altops] [trace]
+  * [iter=<mul>/<div>]
   *
   * iter=8/1 selects the iterative multiply/divide unit with 8 multiplier bits and 1 quotient bit
-  * per cycle.
+  * per cycle; iter-unit emits that unit alone. trace adds the pipelined core's trace port.
   *
   * Emit batch <file> writes several: one line of the arguments above per core.
   */
@@ -26,12 +34,21 @@ object Emit {
     val opts = args.drop(2).toSet
     val iterative = opts.collectFirst { case s"iter=$mul/$div" => IterParams(mul.toInt, div.toInt) }
     val cfg =
-      CoreConfig(m = opts("m"), xrq = opts("xrq"), altops = opts("altops"), iterative = iterative)
+      CoreConfig(
+        m = opts("m"),
+        xrq = opts("xrq"),
+        altops = opts("altops"),
+        trace = opts("trace"),
+        iterative = iterative
+      )
     val gen: () => chisel3.RawModule = kind match {
       case "single"    => () => new SingleCycleCore(cfg)
       case "pipelined" => () => new PipelinedCore(cfg)
       case "xrq-unit"  => () => new XrqUnit
-      case other       => sys.error(s"unknown core '$other'")
+      case "iter-unit" =>
+        val p = iterative.getOrElse(sys.error("iter-unit needs iter=<mul>/<div>"))
+        () => new IterMulDivUnit(p.mulBits, p.divBits, cfg.altops)
+      case other => sys.error(s"unknown core '$other'")
     }
     ChiselStage.emitSystemVerilogFile(
       gen(),
