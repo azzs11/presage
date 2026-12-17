@@ -142,9 +142,10 @@ fails if any output byte differs from TFLite Micro's reference. The models are
 a small MLP trained on 8x8 digits and MLCommons' MLPerf Tiny anomaly-detection
 model (AD01, 264,192 multiply-accumulates) on the reference ToyCar clip. The
 script records cycles, a Yosys cost proxy, and sky130 area with OpenSTA timing
-for 44 core configurations. `bench/pnr.sh` takes four of them, and lowRISC's
-Ibex as a reference, through OpenROAD to a routed layout.
-[RESULTS.md](RESULTS.md) holds the tables from tag `bench-v4`.
+for 44 core configurations. `bench/pnr.sh` takes four of them, each with and
+without its riscv-formal trace port, and lowRISC's Ibex as a reference,
+through OpenROAD to a routed layout.
+[RESULTS.md](RESULTS.md) holds the tables from tag `bench-v5`.
 
 The short version: Xrq cuts 1.2%–8.0% of the cycles of the same loop
 without it, while the M extension alone is worth 13.7x–16.4x. Requantization
@@ -159,13 +160,21 @@ Real cells make it less flattering:
   clamping sit in the execute stage, and the worst paths end in its result
   register or in the multiply unit. So the Xrq kernel is slower in wall time
   than the plain loop, 0.53x–0.95x as fast.
-- After place and route with the 8-bit iterative unit, the gap mostly closes.
-  Xrq costs 6.5% of fmax (113.6 against 121.5 MHz), 19% more area and 7% more
-  power. One MLP inference takes 331.4 µs against 329.8 µs for the loop.
-- The same RV32IM core comes out at 0.92x the area of ORFS's Ibex build, at
-  about the same fmax, under the same constraints. That is with presage still
-  carrying its RVFI trace registers, though Ibex also does more: it has
-  compressed instructions and a faster multiplier.
+- After place and route with the 8-bit iterative unit, the gap mostly closes
+  on the verified build. Xrq costs 6.5% of fmax (113.6 against 121.5 MHz), 19%
+  more area and 7% more power. One MLP inference takes 331.4 µs against
+  329.8 µs for the loop.
+- Without the trace port, the plain core shrinks more than the Xrq core, so
+  Xrq's share grows. It costs 11.2% of fmax (109.6 against 123.4 MHz), 25%
+  more area and 7% more power, and takes 343.5 µs per inference against
+  324.7 µs. Each figure comes from one routing run at one target, and the Xrq
+  core routed a little slower without the port than with it (109.6 against
+  113.6 MHz), so read small fmax differences with care.
+- Ibex as ORFS builds it has no trace port. Without it, the RV32IM core with
+  the 8-bit unit is 0.79x Ibex's area and 0.78x its power, at 1.01x its fmax,
+  under the same constraints. The port is 13.7%–15.2% of the area of the
+  cores without Xrq and 9.0%–9.6% of the cores with it. Ibex also does more:
+  it has compressed instructions and a faster multiplier.
 
 A cheaper Xrq would pipeline its rounding step. That version is not built.
 

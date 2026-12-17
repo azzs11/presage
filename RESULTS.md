@@ -1,6 +1,6 @@
 # Benchmark results
 
-Produced by `bench/run.sh` at commit `bench-v4`. Every number below is read from that run's output files.
+Produced by `bench/run.sh` at commit `bench-v5`. Every number below is read from that run's output files.
 
 ## Model
 
@@ -67,10 +67,10 @@ Yosys generic synthesis (`bench/cost.sh`): cells and Yosys's CMOS transistor est
 | single | rv32im | 216,287 | 3.02x | 63.55 | 64.20 | 16 |
 | single | rv32i-xrq | 131,043 | 1.83x | 11.58 | 13.91 | 72 |
 | single | rv32im-xrq | 229,570 | 3.21x | 63.59 | 64.57 | 15 |
-| pipelined | rv32i | 97,235 | 1.00x | 4.38 | 5.36 | 187 |
-| pipelined | rv32im | 233,124 | 2.40x | 64.08 | 65.20 | 15 |
-| pipelined | rv32i-xrq | 156,570 | 1.61x | 11.35 | 12.26 | 82 |
-| pipelined | rv32im-xrq | 248,378 | 2.55x | 64.08 | 65.13 | 15 |
+| pipelined | rv32i | 97,615 | 1.00x | 4.28 | 5.28 | 190 |
+| pipelined | rv32im | 233,121 | 2.39x | 64.07 | 65.17 | 15 |
+| pipelined | rv32i-xrq | 156,570 | 1.60x | 11.35 | 12.26 | 82 |
+| pipelined | rv32im-xrq | 248,378 | 2.54x | 64.08 | 65.13 | 15 |
 
 Worst path, as the registers (or ports) it joins:
 
@@ -80,7 +80,7 @@ Worst path, as the registers (or ports) it joins:
 | single | rv32im | `io_imem_data[23]` | `rf.regs_29[31]` |
 | single | rv32i-xrq | `csr.rqshift[31]` | `rf.regs_31[0]` |
 | single | rv32im-xrq | `io_imem_data[20]` | `rf.regs_31[29]` |
-| pipelined | rv32i | `memwb_rvfi_insn[11]` | `pc[27]` |
+| pipelined | rv32i | `memwb_rvfi_insn[11]` | `exmem_next[31]` |
 | pipelined | rv32im | `memwb_rvfi_insn[11]` | `exmem_result[26]` |
 | pipelined | rv32i-xrq | `memwb_rvfi_insn[11]` | `exmem_result[1]` |
 | pipelined | rv32im-xrq | `memwb_rvfi_insn[11]` | `exmem_result[31]` |
@@ -95,10 +95,10 @@ Mean cycles per image times the STA period above: `loop` on the core without Xrq
 | SingleCycle | double | rv32im | 1,434.2 | 1,330.5 | 1.08x |
 | SingleCycle | single | rv32i | 2,193.7 | 3,933.0 | 0.56x |
 | SingleCycle | single | rv32im | 1,360.2 | 1,308.8 | 1.04x |
-| Pipelined | double | rv32i | 2,254.7 | 4,817.8 | 0.47x |
-| Pipelined | double | rv32im | 1,799.7 | 1,653.6 | 1.09x |
-| Pipelined | single | rv32i | 2,248.1 | 4,813.6 | 0.47x |
-| Pipelined | single | rv32im | 1,713.6 | 1,634.4 | 1.05x |
+| Pipelined | double | rv32i | 2,221.9 | 4,817.8 | 0.46x |
+| Pipelined | double | rv32im | 1,799.0 | 1,653.6 | 1.09x |
+| Pipelined | single | rv32i | 2,215.3 | 4,813.6 | 0.46x |
+| Pipelined | single | rv32im | 1,712.9 | 1,634.4 | 1.05x |
 
 ## Iterative multiply/divide unit
 
@@ -127,13 +127,13 @@ The same programs on cores whose M instructions and Xrq multiplies run in the it
 | SingleCycle | rv32i | xrq | i8 | 116,652 | 13.25 | 283,370 | 3,755.5 | 283,034 | 3,751.0 |
 | SingleCycle | rv32i | xrq | i16 | 125,231 | 12.94 | 283,286 | 3,664.3 | 282,950 | 3,660.0 |
 | SingleCycle | rv32i | xrq | i32 | 145,932 | 13.55 | 283,244 | 3,838.5 | 282,908 | 3,834.0 |
-| Pipelined | rv32im | loop | comb | 233,124 | 65.20 | 27,603 | 1,799.7 | 26,281 | 1,713.6 |
+| Pipelined | rv32im | loop | comb | 233,121 | 65.17 | 27,603 | 1,799.0 | 26,281 | 1,712.9 |
 | Pipelined | rv32im | loop | i1 | 115,289 | 7.51 | 109,905 | 825.9 | 108,583 | 816.0 |
 | Pipelined | rv32im | loop | i2 | 116,497 | 5.62 | 70,001 | 393.3 | 68,679 | 385.9 |
 | Pipelined | rv32im | loop | i4 | 118,865 | 5.75 | 50,049 | 287.9 | 48,727 | 280.3 |
-| Pipelined | rv32im | loop | i8 | 124,412 | 6.56 | 40,073 | 262.9 | 38,751 | 254.2 |
-| Pipelined | rv32im | loop | i16 | 133,513 | 6.99 | 35,085 | 245.3 | 33,763 | 236.1 |
-| Pipelined | rv32im | loop | i32 | 154,885 | 8.31 | 32,591 | 270.7 | 31,269 | 259.7 |
+| Pipelined | rv32im | loop | i8 | 124,640 | 6.62 | 40,073 | 265.2 | 38,751 | 256.5 |
+| Pipelined | rv32im | loop | i16 | 133,915 | 7.05 | 35,085 | 247.3 | 33,763 | 238.0 |
+| Pipelined | rv32im | loop | i32 | 154,703 | 8.25 | 32,591 | 269.0 | 31,269 | 258.1 |
 | Pipelined | rv32im | xrq | comb | 248,378 | 65.13 | 25,389 | 1,653.6 | 25,095 | 1,634.4 |
 | Pipelined | rv32im | xrq | i1 | 135,713 | 10.70 | 106,305 | 1,137.7 | 106,011 | 1,134.5 |
 | Pipelined | rv32im | xrq | i2 | 137,531 | 10.95 | 67,073 | 734.2 | 66,779 | 731.0 |
@@ -143,7 +143,7 @@ The same programs on cores whose M instructions and Xrq multiplies run in the it
 | Pipelined | rv32im | xrq | i32 | 174,720 | 11.12 | 30,293 | 336.7 | 29,999 | 333.5 |
 | Pipelined | rv32i | xrq | comb | 156,570 | 12.26 | 392,902 | 4,817.8 | 392,566 | 4,813.6 |
 | Pipelined | rv32i | xrq | i1 | 135,299 | 10.47 | 394,288 | 4,129.8 | 393,952 | 4,126.3 |
-| Pipelined | rv32i | xrq | i2 | 137,046 | 10.58 | 393,616 | 4,162.9 | 393,280 | 4,159.3 |
+| Pipelined | rv32i | xrq | i2 | 135,196 | 10.48 | 393,616 | 4,127.1 | 393,280 | 4,123.5 |
 | Pipelined | rv32i | xrq | i4 | 138,333 | 10.44 | 393,280 | 4,104.3 | 392,944 | 4,100.8 |
 | Pipelined | rv32i | xrq | i8 | 143,274 | 10.79 | 393,112 | 4,241.7 | 392,776 | 4,238.1 |
 | Pipelined | rv32i | xrq | i16 | 153,272 | 10.63 | 393,028 | 4,178.3 | 392,692 | 4,174.7 |
@@ -156,7 +156,7 @@ Fastest unit per kernel (double rounding), against the combinational unit:
 | SingleCycle | rv32im | loop | i16 | 303.4 | 1,434.2 | 4.73x | 0.51x |
 | SingleCycle | rv32im | xrq | i32 | 333.1 | 1,330.5 | 3.99x | 0.63x |
 | SingleCycle | rv32i | xrq | i16 | 3,664.3 | 3,937.6 | 1.07x | 0.96x |
-| Pipelined | rv32im | loop | i16 | 245.3 | 1,799.7 | 7.34x | 0.57x |
+| Pipelined | rv32im | loop | i16 | 247.3 | 1,799.0 | 7.27x | 0.57x |
 | Pipelined | rv32im | xrq | i16 | 336.7 | 1,653.6 | 4.91x | 0.62x |
 | Pipelined | rv32i | xrq | i4 | 4,104.3 | 4,817.8 | 1.17x | 0.88x |
 
@@ -193,30 +193,30 @@ On the cores, 2 windows per program, every output byte equal to TFLM's reference
 | SingleCycle | single | rv32im | loop | i8 | 3,547,244 (3,547,243-3,547,245) | 13.43 | 40.91 |
 | SingleCycle | single | rv32im | xrq | comb | 2,165,487 | 8.20 | 139.83 |
 | SingleCycle | single | rv32im | xrq | i8 | 3,503,167 | 13.26 | 46.89 |
-| Pipelined | double | rv32i | tflm | comb | 46,608,098 (46,607,965-46,608,230) | 176.42 | 249.59 |
-| Pipelined | double | rv32i | loop | comb | 45,147,026 (45,146,893-45,147,158) | 170.89 | 241.76 |
+| Pipelined | double | rv32i | tflm | comb | 46,608,098 (46,607,965-46,608,230) | 176.42 | 245.95 |
+| Pipelined | double | rv32i | loop | comb | 45,147,026 (45,146,893-45,147,158) | 170.89 | 238.24 |
 | Pipelined | double | rv32i | xrq | comb | 43,929,438 | 166.28 | 538.66 |
 | Pipelined | double | rv32i | xrq | i8 | 43,937,798 | 166.31 | 474.09 |
-| Pipelined | double | rv32im | tflm | comb | 3,305,260 (3,305,258-3,305,261) | 12.51 | 215.51 |
-| Pipelined | double | rv32im | tflm | i8 | 4,642,940 (4,642,938-4,642,941) | 17.57 | 30.46 |
-| Pipelined | double | rv32im | loop | comb | 2,796,650 (2,796,648-2,796,651) | 10.59 | 182.34 |
-| Pipelined | double | rv32im | loop | i8 | 4,142,690 (4,142,688-4,142,691) | 15.68 | 27.18 |
+| Pipelined | double | rv32im | tflm | comb | 3,305,260 (3,305,258-3,305,261) | 12.51 | 215.42 |
+| Pipelined | double | rv32im | tflm | i8 | 4,642,940 (4,642,938-4,642,941) | 17.57 | 30.73 |
+| Pipelined | double | rv32im | loop | comb | 2,796,650 (2,796,648-2,796,651) | 10.59 | 182.27 |
+| Pipelined | double | rv32im | loop | i8 | 4,142,690 (4,142,688-4,142,691) | 15.68 | 27.42 |
 | Pipelined | double | rv32im | xrq | comb | 2,708,949 | 10.25 | 176.43 |
 | Pipelined | double | rv32im | xrq | i8 | 4,046,629 | 15.32 | 43.60 |
-| Pipelined | single | rv32i | tflm | comb | 46,558,337 (46,558,074-46,558,600) | 176.23 | 249.32 |
-| Pipelined | single | rv32i | loop | comb | 45,097,265 (45,097,002-45,097,528) | 170.70 | 241.50 |
+| Pipelined | single | rv32i | tflm | comb | 46,558,337 (46,558,074-46,558,600) | 176.23 | 245.69 |
+| Pipelined | single | rv32i | loop | comb | 45,097,265 (45,097,002-45,097,528) | 170.70 | 237.98 |
 | Pipelined | single | rv32i | xrq | comb | 43,916,062 | 166.23 | 538.50 |
 | Pipelined | single | rv32i | xrq | i8 | 43,924,422 | 166.26 | 473.94 |
-| Pipelined | single | rv32im | tflm | comb | 3,252,286 (3,252,285-3,252,287) | 12.31 | 212.05 |
-| Pipelined | single | rv32im | tflm | i8 | 4,589,966 (4,589,965-4,589,967) | 17.37 | 30.11 |
-| Pipelined | single | rv32im | loop | comb | 2,743,676 (2,743,675-2,743,677) | 10.39 | 178.89 |
-| Pipelined | single | rv32im | loop | i8 | 4,089,716 (4,089,715-4,089,717) | 15.48 | 26.83 |
+| Pipelined | single | rv32im | tflm | comb | 3,252,286 (3,252,285-3,252,287) | 12.31 | 211.97 |
+| Pipelined | single | rv32im | tflm | i8 | 4,589,966 (4,589,965-4,589,967) | 17.37 | 30.38 |
+| Pipelined | single | rv32im | loop | comb | 2,743,676 (2,743,675-2,743,677) | 10.39 | 178.82 |
+| Pipelined | single | rv32im | loop | i8 | 4,089,716 (4,089,715-4,089,717) | 15.48 | 27.07 |
 | Pipelined | single | rv32im | xrq | comb | 2,697,245 | 10.21 | 175.67 |
 | Pipelined | single | rv32im | xrq | i8 | 4,034,925 | 15.27 | 43.47 |
 
 ## Place and route (sky130, OpenROAD)
 
-`bench/pnr.sh`: OpenROAD-flow-scripts (Docker image pinned) from Verilog to GDS on sky130 HD, every design with the same 8.0 ns clock target and 20% of the period as input and output delay. Ibex is lowRISC's core as ORFS ships it (RV32IMC, fast multiplier, flip-flop register file), constrained the same way. Post-route numbers from the flow: standard-cell area, worst setup slack, the clock that slack allows, total power at the target clock with the flow's default switching activity (not activity from the benchmark), routing DRC errors, and the flow's equivalence check of the synthesized against the routed netlist. presage's cores keep their RVFI trace registers (riscv-formal's interface) to the outputs; Ibex has none, so presage's area is overstated against Ibex.
+`bench/pnr.sh`: OpenROAD-flow-scripts (Docker image pinned) from Verilog to GDS on sky130 HD, every design with the same 8.0 ns clock target and 20% of the period as input and output delay. Ibex is lowRISC's core as ORFS ships it (RV32IMC, fast multiplier, flip-flop register file), constrained the same way. Post-route numbers from the flow: standard-cell area, worst setup slack, the clock that slack allows, total power at the target clock with the flow's default switching activity (not activity from the benchmark), routing DRC errors, and the flow's equivalence check of the synthesized against the routed netlist. A design ending -norvfi is the same core built without its RVFI port (riscv-formal's interface; CoreConfig.rvfi off), which `scripts/rvfi-equiv.sh` proves equal to the default build on every other output. Ibex as ORFS ships it has no RVFI, so the -norvfi rows are the ones to compare with it.
 
 | design | area (um^2) | vs pipelined rv32i | utilization | setup slack (ns) | fmax (MHz) | power (mW) | DRC errors | equivalence |
 |---|---:|---:|---:|---:|---:|---:|---:|---|
@@ -225,6 +225,19 @@ On the cores, 2 windows per program, every output byte equal to TFLM's reference
 | pipelined-rv32im-i8 | 151,188 | 1.27x | 0.54 | -0.232 | 121.5 | 29.02 | 0 | identical |
 | pipelined-rv32im-xrq-i8 | 179,583 | 1.51x | 0.55 | -0.802 | 113.6 | 31.18 | 0 | identical |
 | pipelined-rv32i-xrq-i8 | 182,231 | 1.53x | 0.56 | -0.929 | 112.0 | 31.28 | 0 | identical |
+| pipelined-rv32i-norvfi | 100,787 | 0.85x | 0.53 | -0.079 | 123.8 | 20.13 | 0 | identical |
+| pipelined-rv32im-i8-norvfi | 130,418 | 1.10x | 0.52 | -0.106 | 123.4 | 23.74 | 0 | identical |
+| pipelined-rv32im-xrq-i8-norvfi | 163,477 | 1.38x | 0.56 | -1.126 | 109.6 | 25.47 | 0 | identical |
+| pipelined-rv32i-xrq-i8-norvfi | 164,824 | 1.39x | 0.56 | -0.705 | 114.9 | 24.93 | 0 | identical |
+
+What RVFI costs, and each core without it against Ibex (area 164,987 um^2, fmax 122.1 MHz):
+
+| design | area with RVFI | area without | RVFI share of area | fmax without (MHz) | area vs Ibex | fmax vs Ibex |
+|---|---:|---:|---:|---:|---:|---:|
+| pipelined-rv32i | 118,851 | 100,787 | 15.2% | 123.8 | 0.61x | 1.01x |
+| pipelined-rv32im-i8 | 151,188 | 130,418 | 13.7% | 123.4 | 0.79x | 1.01x |
+| pipelined-rv32im-xrq-i8 | 179,583 | 163,477 | 9.0% | 109.6 | 0.99x | 0.90x |
+| pipelined-rv32i-xrq-i8 | 182,231 | 164,824 | 9.6% | 114.9 | 1.00x | 0.94x |
 
 Time per inference at the post-route clock (fmax above), pipelined core, double rounding: mean cycles from the tables above divided by fmax. Each design runs the kernels its configuration has.
 
@@ -236,3 +249,9 @@ Time per inference at the post-route clock (fmax above), pipelined core, double 
 | pipelined-rv32im-i8 | loop | i8 | 40,073 | 329.8 | 4,142,690 | 34.10 |
 | pipelined-rv32im-xrq-i8 | xrq | i8 | 37,649 | 331.4 | 4,046,629 | 35.62 |
 | pipelined-rv32i-xrq-i8 | xrq | i8 | 393,112 | 3,509.9 | 43,937,798 | 392.30 |
+| pipelined-rv32i-norvfi | tflm | comb | 433,316 | 3,500.1 | 46,608,098 | 376.48 |
+| pipelined-rv32i-norvfi | loop | comb | 421,048 | 3,401.0 | 45,147,026 | 364.68 |
+| pipelined-rv32im-i8-norvfi | tflm | i8 | 44,153 | 357.8 | 4,642,940 | 37.63 |
+| pipelined-rv32im-i8-norvfi | loop | i8 | 40,073 | 324.7 | 4,142,690 | 33.57 |
+| pipelined-rv32im-xrq-i8-norvfi | xrq | i8 | 37,649 | 343.5 | 4,046,629 | 36.92 |
+| pipelined-rv32i-xrq-i8-norvfi | xrq | i8 | 393,112 | 3,421.3 | 43,937,798 | 382.40 |

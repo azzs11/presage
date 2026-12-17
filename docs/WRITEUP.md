@@ -3,7 +3,7 @@
 This is the long version of the README: what presage set out to show, how it
 shows it, what it found along the way, and where it sits next to other
 work. Every number here comes from a script in this repository; the
-benchmark numbers come from tag `bench-v4` ([RESULTS.md](../RESULTS.md)).
+benchmark numbers come from tag `bench-v5` ([RESULTS.md](../RESULTS.md)).
 
 ## The problem
 
@@ -278,22 +278,31 @@ so the multiplies of both M and Xrq can also run in one shared iterative unit
 that takes N multiplier bits per cycle (N from 1 to 32) and one quotient bit
 per cycle. Every program runs on every N and still gives TFLM's bytes. On
 RV32IM the iterative unit takes 0.42x–0.66x the area and shortens the period
-from about 65 ns to 5.6–11.5 ns, so a pipelined MLP inference drops from 1,800 µs to
-245 µs at N = 16 despite the extra cycles. Xrq on these cores still cuts
+from about 65 ns to 5.6–11.5 ns, so a pipelined MLP inference drops from 1,799 µs to
+247 µs at N = 16 despite the extra cycles. Xrq on these cores still cuts
 cycles, by 2.2%–7.1%, but now its rounding and clamping, not the divider,
 set the execute stage: before placement the period grows by 13%–95% and the
 Xrq kernel ends up 0.53x–0.95x as fast as the plain loop in wall time.
 
 Pre-placement timing with a wire-load model is pessimistic, so four
 pipelined configurations, and lowRISC's Ibex for reference, go through
-OpenROAD-flow-scripts to a routed sky130 layout at one 8 ns target. All
-five route with no DRC errors, and the flow's equivalence check finds each
+OpenROAD-flow-scripts to a routed sky130 layout at one 8 ns target. Each
+presage configuration is routed twice: as verified, and without the RVFI
+port that riscv-formal reads. A Yosys sequential equivalence check proves
+the second build equal to the first on every other output. All
+nine route with no DRC errors, and the flow's equivalence check finds each
 routed netlist identical to its synthesized one. With the 8-bit unit, Xrq
 costs 6.5% of fmax (113.6 against 121.5 MHz), 19% area and 7% power, and the
 cycles it saves almost pay for it: 331.4 µs per MLP inference against
-329.8 µs for the loop. The RV32IM core itself is 0.92x Ibex's area at about
-the same fmax, with the caveats that presage keeps its RVFI trace registers
-and Ibex has compressed instructions and a faster multiplier. The power
+329.8 µs for the loop. The RVFI port is 13.7%–15.2% of the area of the
+plain cores and 9.0%–9.6% of the Xrq cores, so without it Xrq's relative
+cost grows: 11.2% of fmax, 25% area and 7% power, and 343.5 µs against
+324.7 µs per inference. Ibex as ORFS builds it has no RVFI. Against it, the
+RV32IM core without the port is 0.79x the area and 0.78x the power at 1.01x
+the fmax, though Ibex has compressed instructions and a faster multiplier.
+These are single routing runs at one target: the Xrq core even routed
+slightly slower without the port (109.6 against 113.6 MHz), so small fmax
+differences are not meaningful. The power
 figures use the flow's default switching activity, not activity from the
 benchmark.
 
@@ -351,7 +360,7 @@ exhaustive, so that claim is "not found elsewhere", not "first".
 ## Limits
 
 - No silicon and no FPGA. The 44-configuration sweep uses mapped cells and
-  OpenSTA with a wire-load model; only five designs are placed and routed,
+  OpenSTA with a wire-load model; only nine designs are placed and routed,
   at one corner, and their power uses the flow's default switching activity.
   None of it is signoff.
 - Whole kernels are proved only for the fully-connected kernels in
