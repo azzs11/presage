@@ -62,8 +62,9 @@ object CoreKind {
   val all: Seq[CoreKind] = Seq(SingleCycle, Pipelined)
 }
 
-/** Core plus memory, with a load port for the testbench, a monitor of every store, and the core's
-  * retirement trace.
+/** Core plus memory, with a load port for the testbench, a monitor of every store, the core's
+  * retirement trace, and the number of cycles since reset (for testbenches that let the simulator
+  * run freely between stores).
   */
 class Soc(
     memBytes: Int = 64 * 1024,
@@ -75,7 +76,11 @@ class Soc(
     val store = Valid(new StoreEvent)
     val rvfi = Output(new Rvfi(cfg.xrq))
     val trace = Option.when(cfg.trace)(Output(new PipeTrace))
+    val cycle = Output(UInt(64.W))
   })
+  val cycles = RegInit(0.U(64.W))
+  cycles := cycles + 1.U
+  io.cycle := cycles
   val core: CoreModule = kind match {
     case CoreKind.SingleCycle => Module(new SingleCycleCore(cfg))
     case CoreKind.Pipelined   => Module(new PipelinedCore(cfg))

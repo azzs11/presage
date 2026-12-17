@@ -93,20 +93,12 @@ class SocRunner(dut: Soc, memBytes: Int) {
       )
   }
 
-  /** Load the program with the core held in reset, release it, and run until tohost is written.
-    * With `trace`, RVFI is sampled every cycle and a few extra cycles are run so that the tohost
-    * store itself retires. `onCycle` is called every cycle, before the clock edge, with the cycle
-    * number.
+  /** Load the program with the core held in reset and release it; returns tohost's address. On
+    * return the core is out of reset and no cycle has run.
     */
-  def run(
-      elf: Elf,
-      maxCycles: Long,
-      trace: Boolean = false,
-      onCycle: Long => Unit = _ => ()
-  ): RunResult = {
+  private def start(elf: Elf): Long = {
     val tohost = elf.symbols.getOrElse("tohost", sys.error("program has no tohost symbol"))
     require(elf.entry == Base, f"entry 0x${elf.entry}%08x is not the reset vector")
-
     dut.reset.poke(true.B)
     dut.io.load.valid.poke(true.B)
     val next = image(elf, memBytes)
@@ -120,7 +112,54 @@ class SocRunner(dut: Soc, memBytes: Int) {
     dut.io.load.valid.poke(false.B)
     dut.clock.step()
     dut.reset.poke(false.B)
+    tohost
+  }
 
+  /** As `run` without a trace, but the simulator runs freely from one store to the next, so the
+    * testbench only acts on stores: much faster for long programs. `onStore` gets the cycle number
+    * (counted as `run` counts it), the address and the data of every store. The cycle numbers, exit
+    * code and stores are the same as `run`'s (SocRunnerSpec).
+    */
+  def runStores(
+      elf: Elf,
+      maxCycles: Long,
+      onStore: (Long, Long, Long) => Unit = (_, _, _) => ()
+  ): RunResult = {
+    val tohost = start(elf)
+    var exit = Option.empty[(Long, Long)]
+    while (exit.isEmpty) {
+      val left = maxCycles - (u(dut.io.cycle) + 1)
+      if (left < 0) sys.error(s"no tohost write after $maxCycles cycles")
+      dut.clock.stepUntil(dut.io.store.valid, 1, math.min(left + 1, 1L << 20).toInt)
+      if (dut.io.store.valid.peekBoolean()) {
+        val cycle = u(dut.io.cycle) + 1 // the cycle `run` counts: 1 is the first after reset
+        if (cycle > maxCycles) sys.error(s"no tohost write after $maxCycles cycles")
+        val saddr = u(dut.io.store.bits.addr)
+        val data = u(dut.io.store.bits.data)
+        dirty += (((saddr - Base) & (memBytes - 1)) / 4).toInt
+        onStore(cycle, saddr, data)
+        if (saddr == tohost && data != 0) {
+          require((data & 1) == 1, s"tohost value $data is not an exit code")
+          exit = Some((data >> 1, cycle))
+        }
+        dut.clock.step()
+      }
+    }
+    RunResult(exit.get._1, exit.get._2, Vector.empty)
+  }
+
+  /** Load the program with the core held in reset, release it, and run until tohost is written.
+    * With `trace`, RVFI is sampled every cycle and a few extra cycles are run so that the tohost
+    * store itself retires. `onCycle` is called every cycle, before the clock edge, with the cycle
+    * number.
+    */
+  def run(
+      elf: Elf,
+      maxCycles: Long,
+      trace: Boolean = false,
+      onCycle: Long => Unit = _ => ()
+  ): RunResult = {
+    val tohost = start(elf)
     val retired = ArrayBuffer.empty[Retire]
     var cycles = 0L
     var exit = Option.empty[(Long, Long)]
