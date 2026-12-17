@@ -170,6 +170,26 @@ page can't flatter the hardware. See `web/README.md`.
 There is no FPGA target and no tapeout: the layouts stop at OpenROAD's routed
 design.
 
+## Using the core
+
+Releases publish the Chisel library to this repository's GitHub Packages
+Maven registry. GitHub asks for a token with `read:packages` even for public
+packages:
+
+```scala
+resolvers += "presage" at "https://maven.pkg.github.com/azzs11/presage"
+credentials += Credentials("GitHub Package Registry", "maven.pkg.github.com",
+  "<github user>", sys.env("GITHUB_TOKEN"))
+libraryDependencies += "io.github.azzs11" %% "presage" % "0.1.0"
+```
+
+```scala
+import presage.core._
+// RV32IM with Xrq, multiplies in the iterative unit at 8 bits per cycle
+val core = new PipelinedCore(CoreConfig(m = true, xrq = true,
+  iterative = Some(IterParams(8, 1))))
+```
+
 ## License
 
 Apache License 2.0; see [LICENSE](LICENSE).
