@@ -12,3 +12,4 @@ test_run_dir/
 .vscode/
 .DS_Store
 web/traces/
+__pycache__/
