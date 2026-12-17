@@ -103,7 +103,7 @@ class TraceSpec extends AnyFreeSpec with ChiselSim {
   }
 
   "programs build" in {
-    assert(Toolchain.run(Seq("make", "-s", "-C", "programs")) == 0)
+    assert(Toolchain.programs == 0)
   }
 
   "the trace agrees with RVFI and the pipeline, and the traces are written" in {

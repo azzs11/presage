@@ -5,7 +5,7 @@ import scala.jdk.CollectionConverters._
 import scala.sys.process._
 import chisel3.simulator.scalatest.ChiselSim
 import org.scalatest.freespec.AnyFreeSpec
-import presage.sim.{Elf, RunResult, SocRunner}
+import presage.sim.{Elf, RunResult, SocRunner, Toolchain}
 
 /** Runs the project's test programs and the riscv-tests on both cores and on Spike.
   *
@@ -36,8 +36,8 @@ class ProgramSpec extends AnyFreeSpec with ChiselSim {
     Seq("spike", "--isa=rv32i_zicsr", elf.toString) ! ProcessLogger(_ => (), _ => ())
 
   "test programs and riscv-tests build" in {
-    assert(Seq("make", "-s", "-C", "programs").! == 0)
-    assert(Seq("scripts/build-riscv-tests.sh").! == 0)
+    assert(Toolchain.programs == 0)
+    assert(Toolchain.riscvTests == 0)
   }
 
   "every program gives the same exit code on both cores and Spike, with identical traces" in {

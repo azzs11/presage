@@ -1,10 +1,9 @@
 package presage.core
 
 import java.nio.file.Paths
-import scala.sys.process._
 import chisel3.simulator.scalatest.ChiselSim
 import org.scalatest.freespec.AnyFreeSpec
-import presage.sim.{Elf, SocRunner}
+import presage.sim.{Elf, SocRunner, Toolchain}
 
 /** Cycle costs of the pipeline's hazards, measured as the gap between retirements of labelled
   * instructions in programs/asm/hazards.S. The single-cycle core retires one per cycle.
@@ -13,7 +12,7 @@ class PipelineTimingSpec extends AnyFreeSpec with ChiselSim {
   private val MemBytes = 64 * 1024
 
   private def gaps(kind: CoreKind): Map[String, Long] = {
-    assert(Seq("make", "-s", "-C", "programs").! == 0)
+    assert(Toolchain.programs == 0)
     val elf = Elf.load(Paths.get("build/programs/hazards.elf"))
     var out = Map.empty[String, Long]
     simulate(new Soc(MemBytes, kind)) { dut =>

@@ -65,8 +65,8 @@ class ExtensionSpec extends AnyFreeSpec with ChiselSim {
 
   "the Spike extension, the programs and riscv-tests build" in {
     assert(Toolchain.buildSpikeXrq(), "spike-xrq/build.sh failed")
-    assert(Toolchain.run(Seq("make", "-s", "-C", "programs")) == 0)
-    assert(Toolchain.run(Seq("scripts/build-riscv-tests.sh")) == 0)
+    assert(Toolchain.programs == 0)
+    assert(Toolchain.riscvTests == 0)
   }
 
   for ((label, cfg) <- Configs) {

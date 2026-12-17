@@ -25,6 +25,14 @@ object Toolchain {
     pb.start().waitFor()
   }
 
+  /** Builds the test programs once per test run; suites run in parallel and share build/. */
+  lazy val programs: Int = synchronized(run(Seq("make", "-s", "-C", "programs")))
+
+  /** Builds the riscv-tests once per test run (the script updates a git checkout, which two suites
+    * must not do at once).
+    */
+  lazy val riscvTests: Int = synchronized(run(Seq("scripts/build-riscv-tests.sh")))
+
   /** The -march of a configuration. Xrq needs nothing: programs use .insn. */
   def march(cfg: CoreConfig): String = if (cfg.m) "rv32im_zicsr" else "rv32i_zicsr"
 
