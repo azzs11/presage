@@ -3,7 +3,7 @@
 This is the long version of the README: what presage set out to show, how it
 shows it, what it found along the way, and where it sits next to other
 work. Every number here comes from a script in this repository; the
-benchmark numbers come from tag `bench-v3` ([RESULTS.md](../RESULTS.md)).
+benchmark numbers come from tag `bench-v4` ([RESULTS.md](../RESULTS.md)).
 
 ## The problem
 
@@ -217,9 +217,38 @@ runs from MEM/WB through forwarding into the EX/MEM result register. Multiply
 cycles by the period and the Xrq kernel on RV32I takes 1.8x (single-cycle) and
 2.2x (pipelined) as long as the plain loop. On RV32IM the combinational
 divider already sits at 64–65 ns, Xrq moves it by 2% at most, and the cycle
-gain survives as 1.03x–1.08x in wall time. The obvious fixes are a two- or
-three-cycle Xrq, or routing Xrq through the M multiplier; presage builds
-neither, and the numbers above are for the design as it is.
+gain survives as 1.03x–1.08x in wall time.
+
+A combinational 32x32 multiplier and divider is not what a small core ships,
+so the multiplies of both M and Xrq can also run in one shared iterative unit
+that takes N multiplier bits per cycle (N from 1 to 32) and one quotient bit
+per cycle. Every program runs on every N and still gives TFLM's bytes. On
+RV32IM the iterative unit takes 0.42x–0.66x the area and shortens the period
+from about 65 ns to 5.6–11.5 ns, so a pipelined MLP inference drops from 1,800 µs to
+245 µs at N = 16 despite the extra cycles. Xrq on these cores still cuts
+cycles, by 2.2%–7.1%, but now its rounding and clamping, not the divider,
+set the execute stage: before placement the period grows by 13%–95% and the
+Xrq kernel ends up 0.53x–0.95x as fast as the plain loop in wall time.
+
+Pre-placement timing with a wire-load model is pessimistic, so four
+pipelined configurations, and lowRISC's Ibex for reference, go through
+OpenROAD-flow-scripts to a routed sky130 layout at one 8 ns target. All
+five route with no DRC errors, and the flow's equivalence check finds each
+routed netlist identical to its synthesized one. With the 8-bit unit, Xrq
+costs 6.5% of fmax (113.6 against 121.5 MHz), 19% area and 7% power, and the
+cycles it saves almost pay for it: 331.4 µs per MLP inference against
+329.8 µs for the loop. The RV32IM core itself is 0.92x Ibex's area at about
+the same fmax, with the caveats that presage keeps its RVFI trace registers
+and Ibex has compressed instructions and a faster multiplier. The power
+figures use the flow's default switching activity, not activity from the
+benchmark.
+
+The same holds on a model from a real benchmark suite: MLCommons' int8
+MLPerf Tiny anomaly-detection model (ten fully-connected layers, 264,192
+multiply-accumulates) on the reference ToyCar clip. With 128-wide layers,
+requantization is an even smaller share, and Xrq saves 1.2%–3.1% of the
+cycles. A pipelined RV32IM core with the 8-bit unit runs one window in
+4.14 million cycles, 34.1 ms at its post-route clock.
 
 So Xrq is not a speedup story, and presage does not pretend it is. Its
 value is that the rounding is right by construction, and that the proof
@@ -229,7 +258,9 @@ concrete counterexample.
 One more benchmark observation, recorded rather than explained: on the
 host, TFLM's reference kernel in its default double-rounding mode
 disagrees with the TFLite interpreter on 9 of the 360 test images; in
-single-rounding mode, on none.
+single-rounding mode, on none. On the anomaly-detection model the gap is
+wider: in double rounding every one of the 196 windows differs, in 39,954 of
+125,440 output bytes, by at most 12; in single rounding, nothing differs.
 
 ## Related work
 
@@ -265,9 +296,10 @@ exhaustive, so that claim is "not found elsewhere", not "first".
 
 ## Limits
 
-- Simulation only. There is no FPGA build and no place and route: the
-  sky130 area is from mapped cells and the OpenSTA timing uses a wire-load
-  model, so neither is signoff, and there is no power figure.
+- No silicon and no FPGA. The 44-configuration sweep uses mapped cells and
+  OpenSTA with a wire-load model; only five designs are placed and routed,
+  at one corner, and their power uses the flow's default switching activity.
+  None of it is signoff.
 - Whole kernels are proved only for the fully-connected kernels in
   `proofs/kernels`, and only at fixed small shapes (the loops are unrolled).
   The library proofs cover requantization; the rest of those kernels is not

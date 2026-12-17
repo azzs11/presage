@@ -124,27 +124,39 @@ rqcheck, and proofs on the requantization of four NN kernel libraries:
 
 ## Benchmark
 
-`bench/run.sh` trains a small int8 MLP (8x8 digits), runs TFLite Micro's
-fully-connected kernel and an Xrq kernel on both cores for RV32I, RV32IM and
-each with Xrq, in both rounding modes, and fails if any output byte differs
-from TFLite Micro's reference. It records cycles per inference and a Yosys
-cost proxy, then maps every core onto SkyWater sky130 standard cells for area
-and times each netlist with OpenSTA. [RESULTS.md](RESULTS.md) holds the tables
-from tag `bench-v3`.
+`bench/run.sh` runs two int8 models on both cores, for RV32I, RV32IM and each
+with Xrq, in both rounding modes, with the M and Xrq multiplies either
+combinational or in an iterative unit (1 to 32 multiplier bits per cycle). It
+fails if any output byte differs from TFLite Micro's reference. The models are
+a small MLP trained on 8x8 digits and MLCommons' MLPerf Tiny anomaly-detection
+model (AD01, 264,192 multiply-accumulates) on the reference ToyCar clip. The
+script records cycles, a Yosys cost proxy, and sky130 area with OpenSTA timing
+for 44 core configurations. `bench/pnr.sh` takes four of them, and lowRISC's
+Ibex as a reference, through OpenROAD to a routed layout.
+[RESULTS.md](RESULTS.md) holds the tables from tag `bench-v4`.
 
-The short version: Xrq makes inference 1.05x–1.09x faster than the same loop
-without it, while the M extension alone is worth 13.7x–16.0x. Requantization
+The short version: Xrq cuts 1.2%–8.0% of the cycles of the same loop
+without it, while the M extension alone is worth 13.7x–16.4x. Requantization
 happens once per output and multiply-accumulates once per weight, so this is
 the expected result, and presage makes no speedup claim. The point of Xrq is
 that its rounding is right, and provably so.
 
-Real cells make it less flattering. On sky130, Xrq adds 6%–8% area to an
-RV32IM core and moves its clock by 2% at most, because the divider already
-sets the path. On plain RV32I it is a combinational 32x32 multiply-and-round in
-a core that had no multiplier: 1.6x–1.8x the area and a 1.9x–2.3x longer clock
-period, so an inference takes 1.8x–2.2x longer in wall time despite the fewer
-cycles. The fix
-would be a multi-cycle Xrq or sharing the M multiplier; neither is built.
+Real cells make it less flattering:
+
+- Before placement, Xrq lengthens the clock period by 13%–95%, against the
+  same core without it, when the multiplier is iterative: Xrq's rounding and
+  clamping sit in the execute stage, and the worst paths end in its result
+  register or in the multiply unit. So the Xrq kernel is slower in wall time
+  than the plain loop, 0.53x–0.95x as fast.
+- After place and route with the 8-bit iterative unit, the gap mostly closes.
+  Xrq costs 6.5% of fmax (113.6 against 121.5 MHz), 19% more area and 7% more
+  power. One MLP inference takes 331.4 µs against 329.8 µs for the loop.
+- The same RV32IM core comes out at 0.92x the area of ORFS's Ibex build, at
+  about the same fmax, under the same constraints. That is with presage still
+  carrying its RVFI trace registers, though Ibex also does more: it has
+  compressed instructions and a faster multiplier.
+
+A cheaper Xrq would pipeline its rounding step. That version is not built.
 
 ## Pipeline view
 
