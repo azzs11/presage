@@ -8,6 +8,8 @@
 # clock; inputs and outputs given 20% of the period each, as in ORFS's Ibex
 # constraints. The target period is PNR_PERIOD (ns) for every design, Ibex
 # included, so the designs are routed under the same conditions.
+# Each presage configuration is routed with and without its RVFI port
+# (-norvfi): Ibex as ORFS ships it has none.
 # Reported from the flow's final metrics: standard-cell area, worst setup
 # slack and the clock it allows, total power at the target clock with the
 # flow's default switching activity, routing DRC errors, and ORFS's
@@ -18,7 +20,8 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT"
 IMAGE=openroad/orfs:26Q4-737-g81a1a5bf6
-PNR_CONFIGS=${PNR_CONFIGS:-pipelined-rv32i pipelined-rv32im-i8 pipelined-rv32im-xrq-i8 pipelined-rv32i-xrq-i8}
+. bench/configs.sh
+PNR_CONFIGS=${PNR_CONFIGS:-$PNR_DEFAULT}
 PERIOD=${PNR_PERIOD:-8.0}
 JOBS=${PNR_JOBS:-2}
 OUT=build/bench/pnr

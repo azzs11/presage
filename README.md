@@ -68,6 +68,7 @@ and this week's results of the libraries against TFLite Micro.
 | The pipeline's mechanisms work: flushes, load-use and CSR interlocks, the hold of a multi-cycle instruction, forwarding priority, stores, retirement order, and no deadlock (at most 4 cycles between retirements on RV32I, 9 with the 8-bit iterative unit, both bounds reached) | SystemVerilog assertions on the core's trace port, with the checker's own instruction decode, proved for every reachable state with SymbiYosys (PDR); every property's trigger is covered (`formal/sva`, `scripts/sva.sh`) |
 | The iterative unit answers in exactly the cycles its contract states, and never after a kill | the same, on the unit alone |
 | Those properties catch real bugs | eight injected RTL bugs (interlock removed, flush lost, forwarding cut, trapping store, wrong latency, ...), each found by bounded model checking from reset and named by the property it breaks (`scripts/sva-mutants.sh`) |
+| The build without RVFI, used for the area comparison with Ibex, behaves as the verified build | Yosys sequential equivalence of every other output, both cores, the four placed configurations (`scripts/rvfi-equiv.sh`); the test programs give the same exit codes, cycles and stores (`NoRvfiSpec`) |
 | The unit and the core work outside Chisel's own simulator | cocotb on Verilator (`tb/cocotb`, `scripts/cocotb.sh`): the iterative unit against a Python reference of M and Xrq with random operands, timing and kills, closing 57 coverage bins; the M+Xrq core running 60 programs on a Python memory model, every retirement checked by a Python scoreboard, cycle counts equal to ChiselSim's |
 
 See `proofs/requant/README.md` for the lemmas, the counterexamples the
@@ -106,6 +107,7 @@ scripts/formal.sh pipelined      # riscv-formal on a core (also single, *-xrq)
 scripts/sva.sh                   # pipeline and unit properties (SymbiYosys)
 scripts/sva-mutants.sh           # injected bugs the properties must catch
 scripts/cocotb.sh                # cocotb testbenches (also needs uv)
+scripts/rvfi-equiv.sh            # core without RVFI = verified core (yosys)
 proofs/requant/run.sh            # the requantization proofs
 proofs/kernels/run.sh            # whole fully-connected kernels
 proofs/libs/run.sh               # muRISCV-NN and NMSIS requantization

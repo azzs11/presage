@@ -68,7 +68,7 @@ class SocRunner(dut: Soc, memBytes: Int) {
   private def u(d: UInt): Long = d.peekValue().asBigInt.toLong
 
   private def sample(cycle: Long): Option[Retire] = {
-    val r = dut.io.rvfi
+    val r = dut.io.rvfi.getOrElse(sys.error("a trace needs the RVFI port"))
     if (!r.valid.peekBoolean()) None
     else
       Some(

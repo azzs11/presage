@@ -13,10 +13,11 @@ import presage.core.{
 /** Writes a core as plain SystemVerilog that Yosys can read, for formal verification.
   *
   * Usage: Emit <single|pipelined|xrq-unit|iter-unit> <output-dir> [m] [xrq] [altops] [trace]
-  * [iter=<mul>/<div>]
+  * [norvfi] [iter=<mul>/<div>]
   *
   * iter=8/1 selects the iterative multiply/divide unit with 8 multiplier bits and 1 quotient bit
-  * per cycle; iter-unit emits that unit alone. trace adds the pipelined core's trace port.
+  * per cycle; iter-unit emits that unit alone. trace adds the pipelined core's trace port; norvfi
+  * leaves out the RVFI port.
   *
   * Emit batch <file> writes several: one line of the arguments above per core.
   */
@@ -39,7 +40,8 @@ object Emit {
         xrq = opts("xrq"),
         altops = opts("altops"),
         trace = opts("trace"),
-        iterative = iterative
+        iterative = iterative,
+        rvfi = !opts("norvfi")
       )
     val gen: () => chisel3.RawModule = kind match {
       case "single"    => () => new SingleCycleCore(cfg)

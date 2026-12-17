@@ -259,9 +259,11 @@ def pnr_section(groups):
            "Post-route numbers from the flow: standard-cell area, worst setup slack, the "
            "clock that slack allows, total power at the target clock with the flow's default "
            "switching activity (not activity from the benchmark), routing DRC errors, and the "
-           "flow's equivalence check of the synthesized against the routed netlist. presage's "
-           "cores keep their RVFI trace registers (riscv-formal's interface) to the outputs; "
-           "Ibex has none, so presage's area is overstated against Ibex.\n",
+           "flow's equivalence check of the synthesized against the routed netlist. A design "
+           "ending -norvfi is the same core built without its RVFI port (riscv-formal's "
+           "interface; CoreConfig.rvfi off), which `scripts/rvfi-equiv.sh` proves equal to the "
+           "default build on every other output. Ibex as ORFS ships it has no RVFI, so the "
+           "-norvfi rows are the ones to compare with it.\n",
            "| design | area (um^2) | vs pipelined rv32i | utilization | setup slack (ns) | "
            "fmax (MHz) | power (mW) | DRC errors | equivalence |",
            "|---|---:|---:|---:|---:|---:|---:|---:|---|"]
@@ -271,6 +273,21 @@ def pnr_section(groups):
                    f"{float(r['setup_ws_ns']):.3f} | {float(r['fmax_mhz']):.1f} | "
                    f"{float(r['power_mw']):.2f} | {r['drc_errors']} | {r['lec']} |")
     out.append("")
+
+    area = {r["design"]: float(r["area_um2"]) for r in rows}
+    fmax = {r["design"]: float(r["fmax_mhz"]) for r in rows}
+    pairs = [(d, d + "-norvfi") for d in area if d + "-norvfi" in area]
+    if pairs and "ibex" in area:
+        out.append("What RVFI costs, and each core without it against Ibex (area "
+                   f"{area['ibex']:,.0f} um^2, fmax {fmax['ibex']:.1f} MHz):\n")
+        out.append("| design | area with RVFI | area without | RVFI share of area | "
+                   "fmax without (MHz) | area vs Ibex | fmax vs Ibex |")
+        out.append("|---|---:|---:|---:|---:|---:|---:|")
+        for d, n in pairs:
+            out.append(f"| {d} | {area[d]:,.0f} | {area[n]:,.0f} | "
+                       f"{1 - area[n] / area[d]:.1%} | {fmax[n]:.1f} | "
+                       f"{area[n] / area['ibex']:.2f}x | {fmax[n] / fmax['ibex']:.2f}x |")
+        out.append("")
 
     # Each placed core runs the kernels its configuration was built for: rv32i runs tflm and
     # loop, an -xrq core runs xrq, with the unit the design name ends in (comb if none).
@@ -284,7 +301,7 @@ def pnr_section(groups):
         name = r["design"]
         if not name.startswith("pipelined-"):
             continue
-        parts = name.split("-")[1:]
+        parts = [p for p in name.split("-")[1:] if p != "norvfi"]
         isa = parts[0]
         unit = parts[-1] if parts[-1].startswith("i") and parts[-1][1:].isdigit() else "comb"
         kernels = ("xrq",) if "xrq" in parts else ("tflm", "loop")

@@ -18,6 +18,10 @@ for core in single pipelined; do
     echo "$core $OUT/$core-$cfg $(emit_opts $cfg)"
   done
 done >"$OUT/emit.txt"
+# Without RVFI: Verilog for bench/pnr.sh only, not in cost.csv.
+for c in $PNR_BASE; do
+  echo "pipelined $OUT/pipelined-$c-norvfi $(emit_opts $c-norvfi)"
+done >>"$OUT/emit.txt"
 sbt -batch "runMain presage.Emit batch $OUT/emit.txt" >/dev/null
 
 # $scopeinfo cells only record the flattened hierarchy: drop them. Flip-flops with enable

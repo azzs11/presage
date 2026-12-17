@@ -110,38 +110,39 @@ class SingleCycleCore(cfg: CoreConfig = CoreConfig()) extends CoreModule {
   fetch.io.next := Mux(busy, d.pc, next)
 
   // Retirement: one instruction per cycle
-  val order = RegInit(0.U(64.W))
-  when(!busy)(order := order + 1.U)
-  val r = io.rvfi
-  r.valid := !busy
-  r.order := order
-  r.insn := inst
-  r.trap := trap
-  r.halt := false.B
-  r.intr := false.B
-  r.mode := 3.U
-  r.ixl := 1.U
-  r.rs1Addr := Mux(c(UsesRs1), inst(19, 15), 0.U)
-  r.rs2Addr := Mux(c(UsesRs2), inst(24, 20), 0.U)
-  r.rs1Rdata := Mux(c(UsesRs1), d.rs1, 0.U)
-  r.rs2Rdata := Mux(c(UsesRs2), d.rs2, 0.U)
-  r.rdAddr := Mux(wen, rd, 0.U)
-  r.rdWdata := Mux(wen, wdata, 0.U)
-  r.pcRdata := d.pc
-  r.pcWdata := next
-  val access = (c(MemRead) || c(MemWrite)) && !trap
-  r.memAddr := Mux(access, Cat(addr(31, 2), 0.U(2.W)), 0.U)
-  r.memRmask := Mux(c(MemRead) && !trap, mask, 0.U)
-  r.memWmask := Mux(c(MemWrite) && !trap, mask, 0.U)
-  r.memRdata := Mux(c(MemRead) && !trap, io.dmem.rdata, 0.U)
-  r.memWdata := Mux(c(MemWrite) && !trap, io.dmem.wdata, 0.U)
-  r.csrRqshift.foreach { f =>
-    val csrHit = c(Csr) && !trap && inst(31, 20) === CsrAddr.Rqshift.U
-    val mulsr = c(IsXrq) && funct3 === Xrq.Op.Mulsr.U && !trap
-    val write = csrHit && csr.io.writes
-    f.rmask := Mux(csrHit || mulsr, ~0.U(32.W), 0.U)
-    f.rdata := Mux(csrHit || mulsr, csr.io.rqshift, 0.U)
-    f.wmask := Mux(write, ~0.U(32.W), 0.U)
-    f.wdata := Mux(write, csr.io.wdata, 0.U)
+  io.rvfi.foreach { r =>
+    val order = RegInit(0.U(64.W))
+    when(!busy)(order := order + 1.U)
+    r.valid := !busy
+    r.order := order
+    r.insn := inst
+    r.trap := trap
+    r.halt := false.B
+    r.intr := false.B
+    r.mode := 3.U
+    r.ixl := 1.U
+    r.rs1Addr := Mux(c(UsesRs1), inst(19, 15), 0.U)
+    r.rs2Addr := Mux(c(UsesRs2), inst(24, 20), 0.U)
+    r.rs1Rdata := Mux(c(UsesRs1), d.rs1, 0.U)
+    r.rs2Rdata := Mux(c(UsesRs2), d.rs2, 0.U)
+    r.rdAddr := Mux(wen, rd, 0.U)
+    r.rdWdata := Mux(wen, wdata, 0.U)
+    r.pcRdata := d.pc
+    r.pcWdata := next
+    val access = (c(MemRead) || c(MemWrite)) && !trap
+    r.memAddr := Mux(access, Cat(addr(31, 2), 0.U(2.W)), 0.U)
+    r.memRmask := Mux(c(MemRead) && !trap, mask, 0.U)
+    r.memWmask := Mux(c(MemWrite) && !trap, mask, 0.U)
+    r.memRdata := Mux(c(MemRead) && !trap, io.dmem.rdata, 0.U)
+    r.memWdata := Mux(c(MemWrite) && !trap, io.dmem.wdata, 0.U)
+    r.csrRqshift.foreach { f =>
+      val csrHit = c(Csr) && !trap && inst(31, 20) === CsrAddr.Rqshift.U
+      val mulsr = c(IsXrq) && funct3 === Xrq.Op.Mulsr.U && !trap
+      val write = csrHit && csr.io.writes
+      f.rmask := Mux(csrHit || mulsr, ~0.U(32.W), 0.U)
+      f.rdata := Mux(csrHit || mulsr, csr.io.rqshift, 0.U)
+      f.wmask := Mux(write, ~0.U(32.W), 0.U)
+      f.wdata := Mux(write, csr.io.wdata, 0.U)
+    }
   }
 }

@@ -74,7 +74,7 @@ class Soc(
   val io = IO(new Bundle {
     val load = Flipped(Valid(new LoadWord))
     val store = Valid(new StoreEvent)
-    val rvfi = Output(new Rvfi(cfg.xrq))
+    val rvfi = Option.when(cfg.rvfi)(Output(new Rvfi(cfg.xrq)))
     val trace = Option.when(cfg.trace)(Output(new PipeTrace))
     val cycle = Output(UInt(64.W))
   })
@@ -91,7 +91,7 @@ class Soc(
   memory.io.data <> core.io.dmem
   memory.io.data.wen := core.io.dmem.wen && !reset.asBool
   memory.io.load := io.load
-  io.rvfi := core.io.rvfi
+  io.rvfi.foreach(_ := core.io.rvfi.get)
   io.trace.foreach(_ := core.io.trace.get)
 
   io.store.valid := memory.io.data.wen

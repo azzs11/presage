@@ -95,6 +95,8 @@ jobs:
         run: scripts/sva-mutants.sh
       - name: cocotb testbenches
         run: scripts/cocotb.sh
+      - name: Core without RVFI is equivalent
+        run: scripts/rvfi-equiv.sh
 
   requant-proofs:
     runs-on: ubuntu-24.04

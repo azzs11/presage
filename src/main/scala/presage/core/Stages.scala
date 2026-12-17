@@ -23,13 +23,17 @@ object CoreParams {
   * @param iterative
   *   M instructions and the Xrq multiplies in IterMulDivUnit, which holds the instruction in EX
   *   until done; otherwise in the combinational MulDivUnit and XrqUnit
+  * @param rvfi
+  *   the RVFI port (riscv-formal); off, its registers have no reader and synthesis removes them,
+  *   for area comparisons with cores built without it
   */
 final case class CoreConfig(
     m: Boolean = false,
     xrq: Boolean = false,
     altops: Boolean = false,
     trace: Boolean = false,
-    iterative: Option[IterParams] = None
+    iterative: Option[IterParams] = None,
+    rvfi: Boolean = true
 ) {
 
   /** Whether any instruction can take more than one cycle in EX. */
@@ -120,7 +124,7 @@ class Rvfi(xrq: Boolean = false) extends Bundle {
 class CoreIO(cfg: CoreConfig = CoreConfig()) extends Bundle {
   val imem = new InstPort
   val dmem = new DataPort
-  val rvfi = Output(new Rvfi(cfg.xrq))
+  val rvfi = Option.when(cfg.rvfi)(Output(new Rvfi(cfg.xrq)))
   val trace = Option.when(cfg.trace)(Output(new PipeTrace))
 }
 

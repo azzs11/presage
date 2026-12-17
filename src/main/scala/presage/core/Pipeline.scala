@@ -274,10 +274,12 @@ class PipelinedCore(cfg: CoreConfig = CoreConfig()) extends CoreModule {
   rf.io.rd := memwb.rd
   rf.io.wdata := memwb.wdata
 
-  val order = RegInit(0.U(64.W))
-  when(memwb.rvfi.valid)(order := order + 1.U)
-  io.rvfi := memwb.rvfi
-  io.rvfi.order := order
+  io.rvfi.foreach { r =>
+    val order = RegInit(0.U(64.W))
+    when(memwb.rvfi.valid)(order := order + 1.U)
+    r := memwb.rvfi
+    r.order := order
+  }
 
   // ---------------- Trace (CoreConfig.trace) ----------------
   io.trace.foreach { t =>
