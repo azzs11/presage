@@ -3,6 +3,7 @@ ThisBuild / scalaVersion := "2.13.18"
 ThisBuild / version := sys.env.getOrElse("PRESAGE_VERSION", "0.1.0-SNAPSHOT")
 ThisBuild / organization := "io.github.azzs11"
 ThisBuild / homepage := Some(url("https://github.com/azzs11/presage"))
+ThisBuild / licenses := List("Apache-2.0" -> url("https://www.apache.org/licenses/LICENSE-2.0"))
 ThisBuild / scmInfo := Some(
   ScmInfo(url("https://github.com/azzs11/presage"), "scm:git@github.com:azzs11/presage.git")
 )

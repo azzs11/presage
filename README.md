@@ -167,4 +167,9 @@ any cycle you click. The traces are recorded from the simulated core and
 checked against its RVFI retirements first (`scripts/web-traces.sh`), so the
 page can't flatter the hardware. See `web/README.md`.
 
-Simulation only; there is no FPGA target.
+There is no FPGA target and no tapeout: the layouts stop at OpenROAD's routed
+design.
+
+## License
+
+Apache License 2.0; see [LICENSE](LICENSE).
