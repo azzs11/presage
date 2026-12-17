@@ -8,19 +8,17 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT"
 OUT=build/bench/cost
-CONFIGS="rv32i rv32im rv32i-xrq rv32im-xrq"
+. bench/configs.sh
 command -v yosys >/dev/null || { echo "yosys not found" >&2; exit 1; }
 rm -rf "$OUT"
 mkdir -p "$OUT"
 
 for core in single pipelined; do
   for cfg in $CONFIGS; do
-    opts=""
-    case $cfg in *im*) opts="$opts m" ;; esac
-    case $cfg in *xrq) opts="$opts xrq" ;; esac
-    sbt -batch "runMain presage.Emit $core $OUT/$core-$cfg $opts" >/dev/null
+    echo "$core $OUT/$core-$cfg $(emit_opts $cfg)"
   done
-done
+done >"$OUT/emit.txt"
+sbt -batch "runMain presage.Emit batch $OUT/emit.txt" >/dev/null
 
 # $scopeinfo cells only record the flattened hierarchy: drop them. Flip-flops with enable
 # or synchronous reset become plain flip-flops and gates, which the CMOS estimate covers.

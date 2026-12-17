@@ -22,7 +22,7 @@ if [ ! -f "$LIB" ] || [ "$(sha "$LIB")" != "$SHA" ]; then
   [ "$(sha "$LIB")" = "$SHA" ] || { echo "sky130 library checksum mismatch" >&2; exit 1; }
 fi
 OUT=build/bench/cost
-CONFIGS="rv32i rv32im rv32i-xrq rv32im-xrq"
+. bench/configs.sh
 for core in single pipelined; do
   for cfg in $CONFIGS; do
     [ -f "$OUT/$core-$cfg/filelist.f" ] || { echo "run bench/cost.sh first" >&2; exit 1; }

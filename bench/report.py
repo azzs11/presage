@@ -27,11 +27,14 @@ def main():
     commit = git("describe", "--tags", "--always")
     dirty = bool(git("status", "--porcelain"))
 
-    groups = {}
+    by_unit = {}
     for r in cycles:
-        key = (r["core"], r["isa"], r["kernel"], r["rounding"])
-        groups.setdefault(key, []).append(int(r["cycles"]))
-    images = {len(v) for v in groups.values()}
+        key = (r["core"], r["isa"], r["kernel"], r["rounding"], r["unit"])
+        by_unit.setdefault(key, []).append(int(r["cycles"]))
+    groups = {k[:4]: v for k, v in by_unit.items() if k[4] == "comb"}
+    units = sorted({k[4] for k in by_unit if k[4] != "comb"}, key=lambda u: int(u[1:]))
+    groups_all = by_unit
+    images = {len(v) for v in by_unit.values()}
     assert len(images) == 1, images
 
     out = []
@@ -79,7 +82,7 @@ def main():
     for core in ("single", "pipelined"):
         base = next(int(r["cmos_transistors"]) for r in cost
                     if r["core"] == core and r["config"] == "rv32i")
-        for r in (r for r in cost if r["core"] == core):
+        for r in (r for r in cost if r["core"] == core and "-i" not in r["config"]):
             t = int(r["cmos_transistors"])
             out.append(f"| {core} | {r['config']} | {int(r['cells']):,} | {t:,} | "
                        f"{t / base:.2f}x |")
@@ -90,7 +93,8 @@ def main():
                "with OpenSTA: one ideal clock, the library's default wire-load model, inputs and "
                "outputs at zero external delay (memory access time left out). The period includes "
                "clock-to-q and setup; ABC's delay, shown for comparison, is combinational only. "
-               "Pre-placement timing, not signoff. The multiplier and divider are combinational, "
+               "Pre-placement timing, not signoff. In these configurations the multiplier and divider "
+               "are combinational, "
                "and the register file is flip-flops.\n")
     out.append("| core | config | area (um^2) | vs rv32i | ABC path (ns) | STA period (ns) | "
                "fmax (MHz) |")
@@ -128,8 +132,181 @@ def main():
                 out.append(f"| {core} | {rounding} | {isa} | {t['loop']:,.1f} | {t['xrq']:,.1f} | "
                            f"{t['loop'] / t['xrq']:.2f}x |")
     out.append("")
+    if units:
+        out.extend(iterative_section(units, groups_all, sky, sta))
+    if (B / "ad-cycles.csv").exists():
+        out.extend(ad_section(sky, sta))
+    if (B / "pnr.csv").exists():
+        out.extend(pnr_section(groups_all))
     (B / "RESULTS.md").write_text("\n".join(out))
     print(f"wrote {B / 'RESULTS.md'}")
+
+
+def iterative_section(units, cycles, sky, sta):
+    """The sweep of the iterative multiply/divide unit against the combinational units."""
+    names = {"SingleCycle": "single", "Pipelined": "pipelined"}
+    rows = (("rv32im", "loop", "rv32im"), ("rv32im", "xrq", "rv32im-xrq"), ("rv32i", "xrq", "rv32i-xrq"))
+    out = ["## Iterative multiply/divide unit\n",
+           "The same programs on cores whose M instructions and Xrq multiplies run in the "
+           "iterative unit (`IterMulDivUnit`): `iN` takes N bits of the multiplier per cycle, so a "
+           "multiply holds EX for 32/N + 2 cycles; the divider does 1 quotient bit per cycle. "
+           "`comb` is the combinational unit of the tables above. Area and period as in the "
+           "sky130 table; time is mean cycles per image times the period. Every run gives "
+           "TFLM's outputs.\n",
+           "| core | isa | kernel | unit | area (um^2) | STA period (ns) | cycles (double) | "
+           "time (us, double) | cycles (single) | time (us, single) |",
+           "|---|---|---|---|---:|---:|---:|---:|---:|---:|"]
+    best = []
+    for core in ("SingleCycle", "Pipelined"):
+        for isa, kernel, cfg in rows:
+            times = {}
+            for unit in ["comb"] + units:
+                c = cfg if unit == "comb" else f"{cfg}-{unit}"
+                key = (names[core], c)
+                if key not in sky or key not in sta:
+                    continue
+                area = float(sky[key]["area_um2"])
+                ns = float(sta[key]["period_ps"]) / 1000
+                cells = []
+                for rounding in ("double", "single"):
+                    v = cycles[(core, isa, kernel, rounding, unit)]
+                    mean = statistics.mean(v)
+                    cells += [f"{mean:,.0f}", f"{mean * ns / 1000:,.1f}"]
+                    if rounding == "double":
+                        times[unit] = (mean * ns / 1000, area)
+                out.append(f"| {core} | {isa} | {kernel} | {unit} | {area:,.0f} | {ns:.2f} | "
+                           + " | ".join(cells) + " |")
+            fastest = min(times, key=lambda u: times[u][0])
+            best.append((core, isa, kernel, fastest, times))
+    out.append("")
+    out.append("Fastest unit per kernel (double rounding), against the combinational unit:\n")
+    out.append("| core | isa | kernel | fastest | time (us) | comb (us) | speedup | area vs comb |")
+    out.append("|---|---|---|---|---:|---:|---:|---:|")
+    for core, isa, kernel, fastest, times in best:
+        t, a = times[fastest]
+        tc, ac = times["comb"]
+        out.append(f"| {core} | {isa} | {kernel} | {fastest} | {t:,.1f} | {tc:,.1f} | "
+                   f"{tc / t:.2f}x | {a / ac:.2f}x |")
+    out.append("")
+    return out
+
+
+def ad_section(sky, sta):
+    """MLPerf Tiny's anomaly-detection model on the cores (bench/ad.py)."""
+    A = B / "ad"
+    model = json.load(open(A / "model.json"))
+    golden = {m: (A / f"golden-{m}.txt").read_text().strip() for m in ("double", "single")}
+    by = {}
+    for r in csv.DictReader(open(B / "ad-cycles.csv")):
+        by.setdefault((r["core"], r["isa"], r["kernel"], r["rounding"], r["unit"]), []).append(
+            int(r["cycles"]))
+    windows = {len(v) for v in by.values()}
+    assert len(windows) == 1, windows
+    layers = model["layers"]
+    shape = "-".join(str(l["shape"][1]) for l in layers[:1]) + "-" + "-".join(
+        str(l["shape"][0]) for l in layers)
+    macs = sum(l["shape"][0] * l["shape"][1] for l in layers)
+    score = model["anomaly_score"]
+    names = {"SingleCycle": "single", "Pipelined": "pipelined"}
+    out = ["## MLPerf Tiny anomaly detection (AD01)\n",
+           f"MLCommons' int8 reference model for MLPerf Tiny's anomaly-detection task, as "
+           f"shipped ({model['source']}): {len(layers)} fully-connected layers, {shape}, "
+           f"{macs:,} multiply-accumulates per inference. Input: the ToyCar clip of the reference "
+           f"submission, {len(model['inputs'])} windows of 5 log-mel frames, quantized as the "
+           "reference submission does. Anomaly score (mean squared error of the reconstruction, "
+           f"TFLite interpreter): mean {statistics.mean(score):.3f}, range "
+           f"{min(score):.3f}-{max(score):.3f}. The detection AUC needs the DCASE evaluation "
+           "set, which is not run here.\n",
+           "TensorFlow Lite Micro's reference kernel on the host, against the TFLite interpreter, "
+           "on every window:\n"]
+    for m in ("double", "single"):
+        out.append(f"- {golden[m]}")
+    out.append("")
+    out.append(f"On the cores, {windows.pop()} windows per program, every output byte equal to "
+               "TFLM's reference. Time is mean cycles per window times the STA period of the "
+               "core's configuration in the tables above.\n")
+    out.append("| core | rounding | isa | kernel | unit | cycles per window | cycles per MAC | "
+               "time (ms) |")
+    out.append("|---|---|---|---|---|---:|---:|---:|")
+    order = {"rv32i": 0, "rv32im": 1, "tflm": 0, "loop": 1, "xrq": 2, "comb": -1}
+    keys = sorted(by, key=lambda k: (k[0] != "SingleCycle", k[3], order[k[1]], order[k[2]],
+                                     order.get(k[4], int(k[4][1:]) if k[4][1:].isdigit() else 99)))
+    for core, isa, kernel, rounding, unit in keys:
+        v = by[(core, isa, kernel, rounding, unit)]
+        mean = statistics.mean(v)
+        cfg = isa + ("-xrq" if kernel == "xrq" else "") + ("" if unit == "comb" else f"-{unit}")
+        key = (names[core], cfg)
+        t = f"{mean * float(sta[key]['period_ps']) / 1e9:,.2f}" if key in sta else "-"
+        spread = "" if min(v) == max(v) else f" ({min(v):,}-{max(v):,})"
+        out.append(f"| {core} | {rounding} | {isa} | {kernel} | {unit} | {mean:,.0f}{spread} | "
+                   f"{mean / macs:.2f} | {t} |")
+    out.append("")
+    return out
+
+
+def pnr_section(groups):
+    """Place and route to GDS (bench/pnr.sh); `groups` maps (core, isa, kernel, rounding,
+    unit) to the cycles of each image."""
+    rows = list(csv.DictReader(open(B / "pnr.csv")))
+    period = {r["period_ns"] for r in rows}
+    assert len(period) == 1, period
+    base = next(float(r["area_um2"]) for r in rows if r["design"] == "pipelined-rv32i")
+    out = ["## Place and route (sky130, OpenROAD)\n",
+           "`bench/pnr.sh`: OpenROAD-flow-scripts (Docker image pinned) from Verilog to GDS on "
+           f"sky130 HD, every design with the same {period.pop()} ns clock target and 20% of "
+           "the period as input and output delay. Ibex is lowRISC's core as ORFS ships it "
+           "(RV32IMC, fast multiplier, flip-flop register file), constrained the same way. "
+           "Post-route numbers from the flow: standard-cell area, worst setup slack, the "
+           "clock that slack allows, total power at the target clock with the flow's default "
+           "switching activity (not activity from the benchmark), routing DRC errors, and the "
+           "flow's equivalence check of the synthesized against the routed netlist. presage's "
+           "cores keep their RVFI trace registers (riscv-formal's interface) to the outputs; "
+           "Ibex has none, so presage's area is overstated against Ibex.\n",
+           "| design | area (um^2) | vs pipelined rv32i | utilization | setup slack (ns) | "
+           "fmax (MHz) | power (mW) | DRC errors | equivalence |",
+           "|---|---:|---:|---:|---:|---:|---:|---:|---|"]
+    for r in rows:
+        a = float(r["area_um2"])
+        out.append(f"| {r['design']} | {a:,.0f} | {a / base:.2f}x | {float(r['utilization']):.2f} | "
+                   f"{float(r['setup_ws_ns']):.3f} | {float(r['fmax_mhz']):.1f} | "
+                   f"{float(r['power_mw']):.2f} | {r['drc_errors']} | {r['lec']} |")
+    out.append("")
+
+    # Each placed core runs the kernels its configuration was built for: rv32i runs tflm and
+    # loop, an -xrq core runs xrq, with the unit the design name ends in (comb if none).
+    ad = {}
+    if (B / "ad-cycles.csv").exists():
+        for r in csv.DictReader(open(B / "ad-cycles.csv")):
+            key = (r["core"], r["isa"], r["kernel"], r["rounding"], r["unit"])
+            ad.setdefault(key, []).append(int(r["cycles"]))
+    timed = []
+    for r in rows:
+        name = r["design"]
+        if not name.startswith("pipelined-"):
+            continue
+        parts = name.split("-")[1:]
+        isa = parts[0]
+        unit = parts[-1] if parts[-1].startswith("i") and parts[-1][1:].isdigit() else "comb"
+        kernels = ("xrq",) if "xrq" in parts else ("tflm", "loop")
+        for kernel in kernels:
+            timed.append((name, float(r["fmax_mhz"]), isa, kernel, unit))
+    out.append("Time per inference at the post-route clock (fmax above), pipelined core, double "
+               "rounding: mean cycles from the tables above divided by fmax. Each design runs the "
+               "kernels its configuration has.\n")
+    out.append("| design | kernel | unit | MLP cycles | MLP (us) | AD01 cycles | AD01 (ms) |")
+    out.append("|---|---|---|---:|---:|---:|---:|")
+    for name, fmax, isa, kernel, unit in timed:
+        key = ("Pipelined", isa, kernel, "double", unit)
+        mlp = statistics.mean(groups[key])
+        cells = f"{mlp:,.0f} | {mlp / fmax:,.1f}"
+        if key in ad:
+            a = statistics.mean(ad[key])
+            cells += f" | {a:,.0f} | {a / fmax / 1000:,.2f}"
+        else:
+            cells += " | - | -"
+        out.append(f"| {name} | {kernel} | {unit} | {cells} |")
+    out.append("")
+    return out
 
 
 if __name__ == "__main__":

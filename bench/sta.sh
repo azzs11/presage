@@ -15,7 +15,7 @@ cd "$ROOT"
 IMAGE=presage-opensta
 LIB=build/sky130/sky130_fd_sc_hd__tt_025C_1v80.lib
 OUT=build/bench/cost
-CONFIGS="rv32i rv32im rv32i-xrq rv32im-xrq"
+. bench/configs.sh
 # Longer than any path, so every slack is positive.
 PERIOD=200
 command -v docker >/dev/null || { echo "docker not found" >&2; exit 1; }
